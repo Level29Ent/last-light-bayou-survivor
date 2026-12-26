@@ -18,8 +18,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Outfit:wght@400;600;700&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="./assets/index-BxNzeHME.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CLUdyAQO.css">
+    <script type="module" crossorigin src="./assets/index-6_2qz9xB.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BQVh3Bml.css">
   </head>
   <body>
     <div id="app">
@@ -33,6 +33,7 @@
         <div class="hud-left">
           <div class="bar hp"><i id="hp-fill"></i><span id="hp-text">100</span></div>
           <div class="bar xp"><i id="xp-fill"></i><span id="xp-text">LV 1</span></div>
+          <div class="bar ult"><i id="ult-fill"></i><span id="ult-text">ULT 18%</span></div>
           <div id="loadout" class="loadout"></div>
         </div>
         <div class="hud-center">
@@ -63,7 +64,7 @@
         <h2>BAYOU SURVIVOR</h2>
         <p class="tag">Survive the midnight flood. Bank the gold. Or chase the Blood Moon.</p>
         <button id="btn-enter" class="cta" type="button">ENTER THE BAYOU</button>
-        <p class="hint">WASD / Arrows · Space or Shift to dash · Touch joystick · Auto-fire</p>
+        <p class="hint">WASD / Arrows · Space dash · E / Q ultimate · Touch joystick · Auto-fire</p>
       </section>
 
       <section id="camp" class="screen hidden">
@@ -134,7 +135,10 @@
         <div id="stick-knob"></div>
       </div>
 
-      <button id="btn-dash" class="hidden" type="button" aria-label="Dash">DASH</button>
+      <div id="actions" class="hidden">
+        <button id="btn-ult" type="button" aria-label="Ultimate">ULT</button>
+        <button id="btn-dash" type="button" aria-label="Dash">DASH</button>
+      </div>
       <div id="toast" class="hidden" role="status"></div>
       <button id="mute-float" type="button" aria-label="Toggle sound">♪</button>
     </div>
