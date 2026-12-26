@@ -108,20 +108,75 @@ export class AudioBus {
     src.start()
   }
 
-  shoot(): void { this.tone(420, 0.07, 'square', 0.08, -180); this.noiseBurst(0.04, 0.05, 1800) }
-  scatter(): void { this.noiseBurst(0.12, 0.16, 700); this.tone(140, 0.1, 'sawtooth', 0.08, -60) }
-  zap(): void { this.tone(880, 0.09, 'sawtooth', 0.07, 400); this.tone(1320, 0.06, 'square', 0.04) }
-  nova(): void { this.tone(180, 0.22, 'sine', 0.1, 220); this.noiseBurst(0.16, 0.08, 900) }
-  drone(): void { this.tone(260, 0.05, 'triangle', 0.05, 40) }
-  hit(): void { this.tone(220, 0.04, 'square', 0.04, -80) }
-  kill(): void { this.tone(160, 0.08, 'triangle', 0.06, -90); this.noiseBurst(0.06, 0.05, 400) }
-  pickup(): void { this.tone(740, 0.06, 'sine', 0.05, 180) }
-  gold(): void { this.tone(980, 0.07, 'triangle', 0.06, 220) }
-  level(): void { this.tone(392, 0.12, 'sine', 0.08); this.tone(523, 0.16, 'sine', 0.07); this.tone(659, 0.2, 'sine', 0.06) }
-  hurt(): void { this.tone(110, 0.14, 'sawtooth', 0.1, -40) }
-  boss(): void { this.tone(70, 0.4, 'sawtooth', 0.12, -20); this.noiseBurst(0.3, 0.1, 180) }
-  extract(): void { this.tone(330, 0.18, 'triangle', 0.08); this.tone(494, 0.28, 'triangle', 0.07) }
+  shoot(): void {
+    this.noiseBurst(0.035, 0.09, 2200)
+    this.tone(520, 0.06, 'square', 0.07, -240)
+    this.tone(180, 0.08, 'triangle', 0.05, -80)
+  }
+  scatter(): void {
+    this.noiseBurst(0.16, 0.22, 520)
+    this.noiseBurst(0.08, 0.12, 1400)
+    this.tone(90, 0.16, 'sawtooth', 0.1, -40)
+  }
+  zap(): void {
+    this.noiseBurst(0.08, 0.08, 2400)
+    this.tone(980, 0.08, 'sawtooth', 0.07, 520)
+    this.tone(1480, 0.05, 'square', 0.04, -200)
+  }
+  nova(): void {
+    this.tone(140, 0.28, 'sine', 0.11, 260)
+    this.tone(420, 0.16, 'triangle', 0.05, 80)
+    this.noiseBurst(0.18, 0.09, 900)
+  }
+  drone(): void {
+    this.tone(240, 0.06, 'triangle', 0.05, 60)
+    this.tone(480, 0.04, 'sine', 0.03, 40)
+  }
+  hit(): void { this.tone(240, 0.035, 'square', 0.035, -90) }
+  crit(): void {
+    this.tone(660, 0.06, 'triangle', 0.06, 180)
+    this.tone(990, 0.08, 'sine', 0.04)
+  }
+  kill(): void {
+    this.tone(150, 0.09, 'triangle', 0.06, -100)
+    this.noiseBurst(0.07, 0.06, 380)
+  }
+  pickup(): void {
+    this.tone(740, 0.05, 'sine', 0.045, 80)
+    this.tone(988, 0.06, 'sine', 0.04, 60)
+    this.tone(1318, 0.08, 'triangle', 0.035)
+  }
+  gold(): void {
+    this.tone(980, 0.06, 'triangle', 0.055, 160)
+    this.tone(1310, 0.08, 'sine', 0.04)
+  }
+  level(): void {
+    this.tone(392, 0.14, 'sine', 0.08)
+    this.tone(523, 0.16, 'sine', 0.07)
+    this.tone(659, 0.2, 'sine', 0.065)
+    this.tone(784, 0.28, 'triangle', 0.05)
+  }
+  hurt(): void { this.tone(110, 0.14, 'sawtooth', 0.1, -40); this.noiseBurst(0.08, 0.05, 220) }
+  boss(): void {
+    this.tone(62, 0.55, 'sawtooth', 0.13, -16)
+    this.tone(93, 0.4, 'square', 0.05, -10)
+    this.noiseBurst(0.35, 0.12, 160)
+  }
+  extract(): void {
+    this.noiseBurst(0.28, 0.1, 700)
+    this.tone(220, 0.22, 'triangle', 0.07, 180)
+    this.tone(440, 0.3, 'sine', 0.06, 80)
+  }
+  dash(): void {
+    this.noiseBurst(0.12, 0.08, 1200)
+    this.tone(280, 0.1, 'sine', 0.05, 220)
+  }
   ui(): void { this.tone(520, 0.05, 'sine', 0.04) }
-  evolve(): void { this.tone(440, 0.12, 'sine', 0.07); this.tone(660, 0.18, 'sine', 0.07); this.tone(880, 0.24, 'triangle', 0.06) }
+  evolve(): void {
+    this.tone(440, 0.12, 'sine', 0.07)
+    this.tone(660, 0.18, 'sine', 0.07)
+    this.tone(880, 0.24, 'triangle', 0.06)
+    this.tone(1174, 0.3, 'sine', 0.04)
+  }
   revive(): void { this.tone(300, 0.2, 'sine', 0.08, 200); this.tone(600, 0.25, 'triangle', 0.06) }
 }

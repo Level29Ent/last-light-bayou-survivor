@@ -12,6 +12,7 @@ npm run dev
 ```
 
 - **Move:** WASD / Arrow keys, or the floating touch joystick
+- **Dash:** Space, Shift, or the Dash button
 - **Fight:** weapons auto-fire
 - **Pause:** Esc or P
 - **Level-up:** tap a card, or press 1 / 2 / 3

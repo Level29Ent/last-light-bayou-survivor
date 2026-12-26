@@ -4,6 +4,7 @@ export class Input {
   moveY = 0
   pointerDown = false
   usingTouch = false
+  private dashQueued = false
 
   private stickId: number | null = null
   private originX = 0
@@ -17,8 +18,15 @@ export class Input {
     this.knob = knob
 
     window.addEventListener('keydown', (e) => {
-      this.keys.add(e.key.toLowerCase())
-      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) e.preventDefault()
+      const key = e.key.toLowerCase()
+      this.keys.add(key)
+      if (key === ' ' || key === 'shift') this.dashQueued = true
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) e.preventDefault()
+    })
+    document.getElementById('btn-dash')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.dashQueued = true
     })
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()))
     window.addEventListener('blur', () => this.keys.clear())
@@ -52,12 +60,12 @@ export class Input {
       }
       this.knob.style.transform = `translate(${dx}px, ${dy}px)`
       const mag = Math.min(1, len / this.radius)
-      if (len < 6) {
+      if (len < 2) {
         this.moveX = 0
         this.moveY = 0
       } else {
-        this.moveX = (dx / this.radius) * Math.max(mag, 0.35)
-        this.moveY = (dy / this.radius) * Math.max(mag, 0.35)
+        this.moveX = (dx / this.radius) * mag
+        this.moveY = (dy / this.radius) * mag
       }
     }
 
@@ -94,5 +102,11 @@ export class Input {
 
   pressed(key: string): boolean {
     return this.keys.has(key)
+  }
+
+  consumeDash(): boolean {
+    const queued = this.dashQueued
+    this.dashQueued = false
+    return queued
   }
 }

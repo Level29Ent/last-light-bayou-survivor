@@ -29,6 +29,7 @@ export class Ui {
     const playing = name === 'run' || name === 'pause' || name === 'levelup' || name === 'extract'
     el('hud').classList.toggle('hidden', !playing)
     el('mute-float').classList.toggle('hidden', playing || name === 'camp')
+    el('btn-dash').classList.toggle('hidden', name !== 'run')
     if (name !== 'run') {
       el('banner').classList.add('hidden')
       el('combo').classList.add('hidden')
@@ -84,6 +85,8 @@ export class Ui {
     extractLeft: number
     weapons: { id: WeaponId; level: number; evolved: boolean }[]
     relics: { id: string; level: number }[]
+    boss: { name: string; hp: number; maxHp: number } | null
+    dashReady: boolean
   }): void {
     el('hp-fill').style.width = `${Math.max(0, (state.hp / state.maxHp) * 100)}%`
     el('hp-text').textContent = `${Math.ceil(state.hp)} / ${Math.ceil(state.maxHp)}`
@@ -98,6 +101,14 @@ export class Ui {
     const banner = el('extract-banner')
     banner.classList.toggle('hidden', state.extractLeft <= 0)
     el('extract-secs').textContent = String(Math.ceil(state.extractLeft))
+    const bossBar = el('boss-bar')
+    bossBar.classList.toggle('hidden', !state.boss)
+    if (state.boss) {
+      el('boss-name').textContent = state.boss.name
+      el('boss-fill').style.width = `${Math.max(0, (state.boss.hp / state.boss.maxHp) * 100)}%`
+    }
+    const dash = el<HTMLButtonElement>('btn-dash')
+    dash.disabled = !state.dashReady
 
     const loadout = el('loadout')
     loadout.replaceChildren()
@@ -153,7 +164,8 @@ export class Ui {
       row.className = 'shop-item'
       const maxed = lv >= item.max
       const cost = metaCost(item, lv)
-      row.innerHTML = `<span><b>${item.name} · ${lv}/${item.max}</b><small>${item.blurb}</small></span>`
+      const pips = Array.from({ length: item.max }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('')
+      row.innerHTML = `<span><b>${item.name} · ${lv}/${item.max}</b><small>${item.blurb}</small><span class="pips">${pips}</span></span>`
       const buy = document.createElement('button')
       buy.type = 'button'
       buy.className = 'buy'
@@ -176,7 +188,13 @@ export class Ui {
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'card'
-      btn.innerHTML = `<div class="kind">${card.tag} · ${i + 1}</div><h3>${card.title}</h3><p>${card.body}</p>${card.hint ? `<div class="evo-hint">${card.hint}</div>` : ''}`
+      const glyphs: Record<string, string> = {
+        revolver: 'REV', lantern: 'LNT', scatter: 'SAW', voodoo: 'HEX', salt: 'SLT', drone: 'DRN',
+        haste: 'SPD', magnet: 'MAG', tooth: 'GLD', hollow: 'DMG', iron: 'ARM', heal: 'HP', gold: 'BAG',
+      }
+      const glyph = glyphs[card.id] ?? card.title.slice(0, 3).toUpperCase()
+      btn.className = `card ${card.kind} ${card.id}`
+      btn.innerHTML = `<div class="kind">${card.tag} · ${i + 1}</div><div class="glyph">${glyph}</div><h3>${card.title}</h3><p>${card.body}</p>${card.hint ? `<div class="evo-hint">${card.hint}</div>` : ''}`
       btn.addEventListener('click', () => onPick(i))
       root.append(btn)
     })
