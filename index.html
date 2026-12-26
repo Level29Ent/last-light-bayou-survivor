@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#071410" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="description" content="Last Light: Bayou Survivor — a gothic-neon roguelite survivor and extraction game from Level 29 Entertainment." />
+    <meta property="og:title" content="Last Light: Bayou Survivor" />
+    <meta property="og:image" content="./og.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>Last Light: Bayou Survivor</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Outfit:wght@400;600;700&display=swap" rel="stylesheet" />
+    <script type="module" crossorigin src="./assets/index-pHZRsMHB.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D-DrtKC1.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" aria-label="Last Light: Bayou Survivor game canvas"></canvas>
+
+      <div id="vignette" aria-hidden="true"></div>
+      <div id="hurt" aria-hidden="true"></div>
+      <div id="moon" aria-hidden="true"></div>
+
+      <header id="hud" class="hidden">
+        <div class="hud-left">
+          <div class="bar hp"><i id="hp-fill"></i><span id="hp-text">100</span></div>
+          <div class="bar xp"><i id="xp-fill"></i><span id="xp-text">LV 1</span></div>
+          <div id="loadout" class="loadout"></div>
+        </div>
+        <div class="hud-center">
+          <div id="timer">0:00</div>
+          <div id="wave-label">Still Water</div>
+          <div id="extract-banner" class="hidden">AIRBOAT FLARE <b id="extract-secs">20</b>s</div>
+        </div>
+        <div class="hud-right">
+          <div class="gold-chip"><span>GOLD</span><b id="run-gold">0</b><em id="mult">x1</em></div>
+          <div class="hud-btns">
+            <button id="btn-mute" type="button" aria-label="Toggle sound">♪</button>
+            <button id="btn-pause" type="button" aria-label="Pause">II</button>
+          </div>
+        </div>
+      </header>
+
+      <div id="banner" class="hidden"></div>
+      <div id="combo" class="hidden"></div>
+
+      <section id="title" class="screen">
+        <p class="studio">LEVEL 29 ENTERTAINMENT</p>
+        <h1>LAST LIGHT</h1>
+        <h2>BAYOU SURVIVOR</h2>
+        <p class="tag">Survive the midnight flood. Bank the gold. Or chase the Blood Moon.</p>
+        <button id="btn-enter" class="cta" type="button">ENTER THE BAYOU</button>
+        <p class="hint">WASD / Arrows · Touch joystick · Auto-fire</p>
+      </section>
+
+      <section id="camp" class="screen hidden">
+        <div class="camp-top">
+          <div>
+            <p class="studio">CAMP · LAST LIGHT</p>
+            <h2>Between the Floods</h2>
+          </div>
+          <div class="camp-tools">
+            <div class="gold-chip big"><span>BANKED</span><b id="bank-gold">0</b></div>
+            <button id="btn-mute-camp" type="button" aria-label="Toggle sound">♪</button>
+          </div>
+        </div>
+        <div class="camp-foot">
+          <p id="records" class="records"></p>
+          <button id="btn-run" class="cta" type="button">START RUN</button>
+        </div>
+        <div class="camp-grid">
+          <div class="panel">
+            <h3>Hunters</h3>
+            <div id="char-list" class="char-list"></div>
+          </div>
+          <div class="panel shop">
+            <h3>Camp Shop</h3>
+            <div id="shop-list" class="shop-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="draft" class="screen dim hidden">
+        <p class="studio">SOUL SHARDS CONVERGE</p>
+        <h2>Choose Your Light</h2>
+        <div id="cards" class="cards"></div>
+        <button id="btn-reroll" class="ghost" type="button">Reroll · 1 left</button>
+      </section>
+
+      <section id="extract" class="screen dim hidden">
+        <p class="studio">EXTRACTION AIRBOAT</p>
+        <h2>Bank the haul?</h2>
+        <p id="extract-copy" class="tag"></p>
+        <div class="row">
+          <button id="btn-bank" class="cta" type="button">EXTRACT · BANK GOLD</button>
+          <button id="btn-stay" class="ghost" type="button">STAY · BLOOD MOON</button>
+        </div>
+      </section>
+
+      <section id="pause" class="screen dim hidden">
+        <p class="studio">LANTERN DIMMED</p>
+        <h2>Paused</h2>
+        <div class="row">
+          <button id="btn-resume" class="cta" type="button">RESUME</button>
+          <button id="btn-abandon" class="ghost" type="button">ABANDON RUN</button>
+        </div>
+      </section>
+
+      <section id="results" class="screen dim hidden">
+        <p class="studio" id="result-kicker">THE LIGHT WENT OUT</p>
+        <h2 id="result-title">Washed Ashore</h2>
+        <div id="result-stats" class="result-stats"></div>
+        <button id="btn-camp" class="cta" type="button">RETURN TO CAMP</button>
+      </section>
+
+      <div id="stick" class="hidden" aria-hidden="true">
+        <div id="stick-knob"></div>
+      </div>
+
+      <div id="toast" class="hidden" role="status"></div>
+      <button id="mute-float" type="button" aria-label="Toggle sound">♪</button>
+    </div>
+  </body>
+</html>
