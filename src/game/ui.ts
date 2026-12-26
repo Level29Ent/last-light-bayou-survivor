@@ -29,7 +29,7 @@ export class Ui {
     const playing = name === 'run' || name === 'pause' || name === 'levelup' || name === 'extract'
     el('hud').classList.toggle('hidden', !playing)
     el('mute-float').classList.toggle('hidden', playing || name === 'camp')
-    el('btn-dash').classList.toggle('hidden', name !== 'run')
+    el('actions').classList.toggle('hidden', name !== 'run')
     if (name !== 'run') {
       el('banner').classList.add('hidden')
       el('combo').classList.add('hidden')
@@ -55,7 +55,7 @@ export class Ui {
     const node = el('banner')
     node.textContent = text
     node.classList.remove('hidden')
-    window.setTimeout(() => node.classList.add('hidden'), 1400)
+    window.setTimeout(() => node.classList.add('hidden'), 1800)
   }
 
   combo(text: string): void {
@@ -87,11 +87,12 @@ export class Ui {
     relics: { id: string; level: number }[]
     boss: { name: string; hp: number; maxHp: number } | null
     dashReady: boolean
+    ult: number
   }): void {
     el('hp-fill').style.width = `${Math.max(0, (state.hp / state.maxHp) * 100)}%`
     el('hp-text').textContent = `${Math.ceil(state.hp)} / ${Math.ceil(state.maxHp)}`
     el('xp-fill').style.width = `${Math.max(0, (state.xp / state.xpNext) * 100)}%`
-    el('xp-text').textContent = `LV ${state.level}`
+    el('xp-text').textContent = `LV ${state.level}  ·  XP`
     const m = Math.floor(state.time / 60)
     const s = Math.floor(state.time % 60)
     el('timer').textContent = `${m}:${s.toString().padStart(2, '0')}`
@@ -109,6 +110,11 @@ export class Ui {
     }
     const dash = el<HTMLButtonElement>('btn-dash')
     dash.disabled = !state.dashReady
+    el('ult-fill').style.width = `${Math.max(0, Math.min(100, state.ult))}%`
+    el('ult-text').textContent = state.ult >= 100 ? 'ULT READY' : `ULT ${Math.floor(state.ult)}%`
+    const ult = el<HTMLButtonElement>('btn-ult')
+    ult.disabled = state.ult < 100
+    ult.classList.toggle('ready', state.ult >= 100)
 
     const loadout = el('loadout')
     loadout.replaceChildren()

@@ -132,7 +132,11 @@ export class AudioBus {
     this.tone(240, 0.06, 'triangle', 0.05, 60)
     this.tone(480, 0.04, 'sine', 0.03, 40)
   }
-  hit(): void { this.tone(240, 0.035, 'square', 0.035, -90) }
+  hit(): void {
+    this.tone(140, 0.06, 'triangle', 0.07, -80)
+    this.tone(90, 0.05, 'sine', 0.05, -30)
+    this.noiseBurst(0.05, 0.07, 380)
+  }
   crit(): void {
     this.tone(660, 0.06, 'triangle', 0.06, 180)
     this.tone(990, 0.08, 'sine', 0.04)
@@ -141,10 +145,13 @@ export class AudioBus {
     this.tone(150, 0.09, 'triangle', 0.06, -100)
     this.noiseBurst(0.07, 0.06, 380)
   }
+  private pickupStep = 0
   pickup(): void {
-    this.tone(740, 0.05, 'sine', 0.045, 80)
-    this.tone(988, 0.06, 'sine', 0.04, 60)
-    this.tone(1318, 0.08, 'triangle', 0.035)
+    const step = this.pickupStep
+    this.pickupStep = (this.pickupStep + 1) % 8
+    this.tone(660 + step * 55, 0.05, 'sine', 0.045, 80)
+    this.tone(880 + step * 60, 0.06, 'sine', 0.04, 60)
+    this.tone(1180 + step * 70, 0.08, 'triangle', 0.035)
   }
   gold(): void {
     this.tone(980, 0.06, 'triangle', 0.055, 160)
@@ -170,6 +177,22 @@ export class AudioBus {
   dash(): void {
     this.noiseBurst(0.12, 0.08, 1200)
     this.tone(280, 0.1, 'sine', 0.05, 220)
+  }
+  ult(): void {
+    this.noiseBurst(0.32, 0.16, 280)
+    this.tone(90, 0.4, 'sawtooth', 0.12, 180)
+    this.tone(220, 0.35, 'triangle', 0.08, 240)
+    this.tone(660, 0.28, 'sine', 0.06, 120)
+  }
+  smash(): void {
+    this.noiseBurst(0.12, 0.14, 380)
+    this.tone(140, 0.1, 'square', 0.06, -50)
+  }
+  chest(): void {
+    this.tone(523, 0.1, 'sine', 0.07)
+    this.tone(659, 0.12, 'sine', 0.06)
+    this.tone(784, 0.16, 'triangle', 0.06)
+    this.tone(1046, 0.22, 'sine', 0.05)
   }
   ui(): void { this.tone(520, 0.05, 'sine', 0.04) }
   evolve(): void {

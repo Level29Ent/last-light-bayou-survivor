@@ -13,6 +13,8 @@ npm run dev
 
 - **Move:** WASD / Arrow keys, or the floating touch joystick
 - **Dash:** Space, Shift, or the Dash button
+- **Ultimate:** E, Q, or the Ult button once the gold gauge is full
+- **Crates:** smash glowing supply crates and oil lanterns for gumbo, gold, magnets, or fire bombs
 - **Fight:** weapons auto-fire
 - **Pause:** Esc or P
 - **Level-up:** tap a card, or press 1 / 2 / 3

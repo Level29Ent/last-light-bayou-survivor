@@ -5,6 +5,7 @@ export class Input {
   pointerDown = false
   usingTouch = false
   private dashQueued = false
+  private ultQueued = false
 
   private stickId: number | null = null
   private originX = 0
@@ -21,12 +22,18 @@ export class Input {
       const key = e.key.toLowerCase()
       this.keys.add(key)
       if (key === ' ' || key === 'shift') this.dashQueued = true
+      if (key === 'e' || key === 'q') this.ultQueued = true
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) e.preventDefault()
     })
     document.getElementById('btn-dash')?.addEventListener('pointerdown', (e) => {
       e.preventDefault()
       e.stopPropagation()
       this.dashQueued = true
+    })
+    document.getElementById('btn-ult')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.ultQueued = true
     })
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()))
     window.addEventListener('blur', () => this.keys.clear())
@@ -37,10 +44,12 @@ export class Input {
       if (target?.closest('button, .screen:not(.hidden), #hud')) return
       this.usingTouch = e.pointerType !== 'mouse' || this.usingTouch
       if (e.pointerType === 'mouse' && !this.usingTouch) return
+      if (e.clientX > window.innerWidth * 0.55) return
       this.pointerDown = true
       this.stickId = e.pointerId
       this.originX = e.clientX
       this.originY = e.clientY
+      try { (e.target as HTMLElement | null)?.setPointerCapture?.(e.pointerId) } catch { /* ignore */ }
       this.stick.classList.remove('hidden')
       this.stick.style.left = `${e.clientX}px`
       this.stick.style.top = `${e.clientY}px`
@@ -59,13 +68,13 @@ export class Input {
         dy = (dy / len) * this.radius
       }
       this.knob.style.transform = `translate(${dx}px, ${dy}px)`
-      const mag = Math.min(1, len / this.radius)
-      if (len < 2) {
+      const mag = Math.min(1, Math.max(0, (len - 4) / (this.radius - 4)))
+      if (len < 4) {
         this.moveX = 0
         this.moveY = 0
       } else {
-        this.moveX = (dx / this.radius) * mag
-        this.moveY = (dy / this.radius) * mag
+        this.moveX = (dx / (len || 1)) * mag
+        this.moveY = (dy / (len || 1)) * mag
       }
     }
 
@@ -107,6 +116,12 @@ export class Input {
   consumeDash(): boolean {
     const queued = this.dashQueued
     this.dashQueued = false
+    return queued
+  }
+
+  consumeUlt(): boolean {
+    const queued = this.ultQueued
+    this.ultQueued = false
     return queued
   }
 }

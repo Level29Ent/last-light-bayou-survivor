@@ -1,3 +1,4 @@
+import { BayouArt } from './art.ts'
 import { AudioBus } from './audio.ts'
 import {
   CHARS,
@@ -37,11 +38,37 @@ interface Enemy {
   boss: boolean
   elite: boolean
   telegraph: number
+  telegraphKind: 'lane' | 'ring' | 'volley' | 'slam'
+  telegraphAng: number
+  telegraphX: number
+  telegraphY: number
+  attackCd: number
   phase: number
   touchCd: number
   burnCd: number
   novaHit: number
   face: number
+  dashing: number
+}
+
+interface Prop {
+  alive: boolean
+  kind: 'crate' | 'oil'
+  x: number
+  y: number
+  hp: number
+  r: number
+}
+
+interface Hazard {
+  alive: boolean
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  r: number
+  dmg: number
 }
 
 interface Shot {
@@ -142,6 +169,7 @@ function hash2(x: number, y: number): number {
 export class Game {
   private readonly ui: Ui
   private readonly ctx: CanvasRenderingContext2D
+  private readonly art = new BayouArt()
   private readonly input: Input
   private readonly audio = new AudioBus()
   private save: SaveData
@@ -184,6 +212,11 @@ export class Game {
   private dashCd = 0
   private dashX = 1
   private dashY = 0
+  private dashHits = new Set<number>()
+  private ult = 0
+  private ultWave = 0
+  private aimAng = 0
+  private slowMo = 0
   private muzzle = 0
   private muzzleAng = 0
   private walk = 0
@@ -201,7 +234,10 @@ export class Game {
   private novas: Nova[] = []
   private fields: Field[] = []
   private bolts: Bolt[] = []
+  private props: Prop[] = []
+  private hazards: Hazard[] = []
   private fireflies: { x: number; y: number; p: number; s: number }[] = []
+  private propAcc = 0
 
   private nextId = 1
   private runTime = 0
@@ -210,7 +246,9 @@ export class Game {
   private multiplier = 1
   private bloodMoon = 0
   private spawnAcc = 0
-  private bossAt = 48
+  private bossAt = 52
+  private evoHold = 0
+  private trailAcc = 0
   private nextExtract = EXTRACT_EVERY
   private extractLeft = 0
   private boatX = 0
@@ -245,7 +283,36 @@ export class Game {
     }
     this.ui.show('title')
     this.last = performance.now()
+    ;(window as unknown as { lastLight?: Game }).lastLight = this
     requestAnimationFrame((t) => this.frame(t))
+  }
+
+  debugState(): {
+    px: number
+    py: number
+    boatLive: boolean
+    boatX: number
+    boatY: number
+    ult: number
+    runTime: number
+    screen: Screen
+    hp: number
+    boss: boolean
+    telegraph: boolean
+  } {
+    return {
+      px: this.px,
+      py: this.py,
+      boatLive: this.boatLive,
+      boatX: this.boatX,
+      boatY: this.boatY,
+      ult: this.ult,
+      runTime: this.runTime,
+      screen: this.screen,
+      hp: this.hp,
+      boss: Boolean(this.liveBoss()),
+      telegraph: this.enemies.some((e) => e.alive && e.telegraph > 0.12),
+    }
   }
 
   private bindUi(): void {
@@ -389,6 +456,8 @@ export class Game {
     this.bloodMoon = 0
     this.spawnAcc = 0
     this.bossAt = 52
+    this.evoHold = 0
+    this.trailAcc = 0
     this.nextExtract = EXTRACT_EVERY
     this.extractLeft = 0
     this.boatLive = false
@@ -402,11 +471,21 @@ export class Game {
     this.shake = 0
     this.dashT = 0
     this.dashCd = 0
+    this.dashHits.clear()
+    this.ult = 18
+    this.ultWave = 0
+    this.slowMo = 0
+    this.timeScale = 1
     this.muzzle = 0
     this.walk = 0
     this.trails.length = 0
+    this.props.length = 0
+    this.hazards.length = 0
+    this.propAcc = 0
     for (let i = 0; i < 18; i++) this.spawnEnemy(this.rollKind(), true)
+    for (let i = 0; i < 7; i++) this.spawnProp(i % 3 === 0 ? 'oil' : 'crate', true)
     this.ui.banner('THE FLOOD RISES')
+    this.spawnProp('crate', true)
   }
 
   private resetPools(): void {
@@ -418,6 +497,8 @@ export class Game {
     this.novas.length = 0
     this.fields.length = 0
     this.bolts.length = 0
+    this.props.length = 0
+    this.hazards.length = 0
   }
 
   private togglePause(): void {
@@ -525,8 +606,20 @@ export class Game {
 
     this.dashCd = Math.max(0, this.dashCd - dt)
     this.muzzle = Math.max(0, this.muzzle - dt)
+    this.ultWave = Math.max(0, this.ultWave - dt)
+    if (this.evoHold > 0) {
+      this.evoHold = Math.max(0, this.evoHold - dt)
+      if (this.evoHold <= 0 && this.levelQueue > 0 && this.screen === 'run') this.openDraft()
+    }
+    if (this.slowMo > 0) {
+      this.slowMo -= dt
+      this.timeScale = this.slowMo > 0 ? 0.32 : 1
+    } else this.timeScale = 1
     this.tryDash()
+    this.tryUlt()
     this.movePlayer(dt)
+    this.tickProps(dt)
+    this.updateHazards(dt)
     this.camX = lerp(this.camX, this.px, 1 - Math.pow(0.001, dt))
     this.camY = lerp(this.camY, this.py, 1 - Math.pow(0.001, dt))
 
@@ -560,6 +653,7 @@ export class Game {
       relics: RELIC_IDS.filter((id) => this.relics[id] > 0).map((id) => ({ id, level: this.relics[id] })),
       boss: this.liveBoss(),
       dashReady: this.dashCd <= 0,
+      ult: this.ult,
     })
   }
 
@@ -581,11 +675,34 @@ export class Game {
     const len = Math.hypot(dx, dy) || 1
     this.dashX = dx / len
     this.dashY = dy / len
-    this.dashT = 0.16
-    this.dashCd = 1.05
-    this.invuln = Math.max(this.invuln, 0.28)
+    this.dashT = 0.18
+    this.dashCd = 0.95
+    this.trailAcc = 0.028
+    this.invuln = Math.max(this.invuln, 0.32)
+    this.dashHits.clear()
+    this.trails.push({ x: this.px, y: this.py, life: 0.42 })
     this.audio.dash()
-    this.burst(this.px, this.py, 10, 'rgba(186, 230, 214, 0.8)', 70)
+    this.burst(this.px, this.py, 14, 'rgba(186, 230, 214, 0.85)', 80)
+  }
+
+  private tryUlt(): void {
+    if (!this.input.consumeUlt() || this.ult < 100) return
+    this.ult = 0
+    this.ultWave = 0.55
+    this.invuln = Math.max(this.invuln, 0.7)
+    this.slowMo = 0.42
+    this.timeScale = 0.32
+    this.shake = 0.85
+    this.hitstop = 0.08
+    this.audio.ult()
+    this.ui.banner('BAYOU SOLAR FLARE')
+    const radius = 230 * this.areaMul
+    this.near(this.px, this.py, radius, (e) => {
+      this.damageEnemy(e, 42 * this.dmgMul, 140, e.x - this.px, e.y - this.py, true)
+    })
+    this.smashProps(this.px, this.py, radius, 99)
+    this.burst(this.px, this.py, 36, '#ffe7a3', 160)
+    this.burst(this.px, this.py, 24, '#fff6d0', 90)
   }
 
   private waveName(): string {
@@ -601,16 +718,30 @@ export class Game {
     const spd = this.speed * (1 + this.relics.haste * 0.08)
     if (this.dashT > 0) {
       this.dashT -= dt
-      this.pvx = this.dashX * 540
-      this.pvy = this.dashY * 540
-      this.trails.push({ x: this.px, y: this.py, life: 0.36 })
+      this.pvx = this.dashX * 560
+      this.pvy = this.dashY * 560
+      this.trailAcc += dt
+      if (this.trailAcc >= 0.028) {
+        this.trailAcc = 0
+        this.trails.push({ x: this.px, y: this.py, life: 0.42 })
+      }
+      this.near(this.px, this.py, 28, (e) => {
+        if (this.dashHits.has(e.id)) return
+        this.dashHits.add(e.id)
+        this.damageEnemy(e, 18 * this.dmgMul, 90, this.dashX, this.dashY)
+      })
+      this.smashProps(this.px, this.py, 26, 2)
     } else {
       this.pvx = lerp(this.pvx, axis.x * spd, 1 - Math.pow(0.00002, dt))
       this.pvy = lerp(this.pvy, axis.y * spd, 1 - Math.pow(0.00002, dt))
     }
     this.px += this.pvx * dt
     this.py += this.pvy * dt
+    const aim = this.nearest(this.px, this.py, 520)
+    if (aim) this.aimAng = Math.atan2(aim.y - this.py, aim.x - this.px)
+    else if (Math.abs(this.pvx) > 8) this.aimAng = this.pvx < 0 ? Math.PI : 0
     if (Math.abs(this.pvx) > 8) this.facing = this.pvx < 0 ? -1 : 1
+    else if (aim) this.facing = aim.x < this.px ? -1 : 1
     if (Math.hypot(this.pvx, this.pvy) > 16) this.walk += dt * 10
     for (let i = this.trails.length - 1; i >= 0; i--) {
       this.trails[i].life -= dt
@@ -673,18 +804,19 @@ export class Game {
       if (this.runTime > 12 && Math.random() < 0.1) this.spawnFormation()
     }
     if (this.runTime >= this.bossAt) {
-      this.bossAt += 52
       const cycle: EnemyKind[] = ['maw', 'widow', 'colossus']
-      this.spawnEnemy(cycle[Math.floor(this.runTime / 52) % 3], false, true)
-      this.ui.banner(this.bossTitle(cycle[Math.floor(this.runTime / 52) % 3]))
+      const bossKind = cycle[Math.floor((this.bossAt - 52) / 52) % 3]
+      this.bossAt += 52
+      this.spawnEnemy(bossKind, false, true)
+      this.ui.banner(this.bossTitle(bossKind))
       this.audio.boss()
       this.shake = 0.5
     }
   }
 
   private bossTitle(kind: EnemyKind): string {
-    if (kind === 'maw') return 'PALE MAW'
-    if (kind === 'widow') return 'WIDOW OF THE WILLOW'
+    if (kind === 'maw') return 'THE GATOR KING'
+    if (kind === 'widow') return 'WRAITH MATRIARCH'
     return 'MIRE COLOSSUS'
   }
 
@@ -716,7 +848,9 @@ export class Game {
 
   private spawnEnemy(kind: EnemyKind, near: boolean, boss = false): Enemy {
     const ang = Math.random() * TAU
-    const dist = near ? 150 + Math.random() * 90 : Math.max(this.w, this.h) * 0.48 + Math.random() * 70
+    const dist = boss
+      ? Math.max(this.w, this.h) * 0.36
+      : near ? 150 + Math.random() * 90 : Math.max(this.w, this.h) * 0.48 + Math.random() * 70
     const scale = 1 + this.runTime / 140 + this.bloodMoon * 0.22
     const stats = this.enemyStats(kind, scale, boss)
     const e = this.enemies.find((x) => !x.alive) ?? this.makeEnemy()
@@ -737,11 +871,17 @@ export class Game {
     e.boss = boss || kind === 'maw' || kind === 'widow' || kind === 'colossus'
     e.elite = !e.boss && this.runTime > 16 && Math.random() < 0.11
     e.telegraph = 0
+    e.telegraphKind = 'ring'
+    e.telegraphAng = 0
+    e.telegraphX = 0
+    e.telegraphY = 0
+    e.attackCd = 1.2 + Math.random()
     e.phase = Math.random() * TAU
     e.touchCd = 0
     e.burnCd = 0
     e.novaHit = 0
     e.face = 1
+    e.dashing = 0
     if (e.elite) {
       e.hp *= 2.3
       e.maxHp = e.hp
@@ -755,7 +895,7 @@ export class Game {
   private makeEnemy(): Enemy {
     return {
       alive: false, id: 0, kind: 'gator', x: 0, y: 0, vx: 0, vy: 0, hp: 1, maxHp: 1,
-      r: 12, speed: 40, dmg: 8, flash: 0, stun: 0, boss: false, elite: false, telegraph: 0, phase: 0, touchCd: 0, burnCd: 0, novaHit: 0, face: 1,
+      r: 12, speed: 40, dmg: 8, flash: 0, stun: 0, boss: false, elite: false, telegraph: 0, telegraphKind: 'ring', telegraphAng: 0, telegraphX: 0, telegraphY: 0, attackCd: 1, phase: 0, touchCd: 0, burnCd: 0, novaHit: 0, face: 1, dashing: 0,
     }
   }
 
@@ -826,6 +966,8 @@ export class Game {
       e.burnCd = Math.max(0, e.burnCd - dt)
       e.phase += dt
       e.telegraph = Math.max(0, e.telegraph - dt)
+      e.attackCd = Math.max(0, e.attackCd - dt)
+      e.dashing = Math.max(0, e.dashing - dt)
       if (e.stun > 0) continue
       const dx = this.px - e.x
       const dy = this.py - e.y
@@ -841,36 +983,23 @@ export class Game {
         sx += Math.cos(e.phase * 5 + e.id) * 0.8
         sy += Math.sin(e.phase * 4.2) * 0.8
       }
-      if (e.kind === 'maw') {
-        const charging = Math.sin(e.phase * 1.4) > 0.55
-        if (charging) e.telegraph = Math.max(e.telegraph, 0.12)
-        if (Math.sin(e.phase * 1.4) > 0.72) {
-          sx *= 2.1
-          sy *= 2.1
-        }
-      }
-      if (e.kind === 'widow' && e.phase % 4 < dt * 2) {
-        e.telegraph = 0.4
-        this.spawnEnemy('moth', true)
-      }
-      if (e.kind === 'colossus') {
-        if (Math.sin(e.phase * 0.9) > 0.78) e.telegraph = Math.max(e.telegraph, 0.1)
-        if (Math.sin(e.phase * 0.9) > 0.92 && dist < 90) {
-          this.hurtPlayer(e.dmg * 0.7)
-          this.shake = 0.4
-        }
+      this.tickSpecialAttack(e, dist, sx, sy)
+      if (e.dashing > 0) {
+        sx = Math.cos(e.telegraphAng) * 3.2
+        sy = Math.sin(e.telegraphAng) * 3.2
       }
       const sl = Math.hypot(sx, sy) || 1
-      e.vx = (sx / sl) * e.speed
-      e.vy = (sy / sl) * e.speed
+      const rooted = e.telegraph > 0.05 && e.dashing <= 0
+      e.vx = (sx / sl) * e.speed * (rooted ? 0.12 : 1)
+      e.vy = (sy / sl) * e.speed * (rooted ? 0.12 : 1)
       // light separation
       this.near(e.x, e.y, e.r + 10, (o) => {
         if (o.id === e.id) return
         const ox = e.x - o.x
         const oy = e.y - o.y
         const d = Math.hypot(ox, oy) || 1
-        e.vx += (ox / d) * 18
-        e.vy += (oy / d) * 18
+        e.vx += (ox / d) * 34
+        e.vy += (oy / d) * 34
       })
       e.x += e.vx * dt
       e.y += e.vy * dt
@@ -978,10 +1107,11 @@ export class Game {
       }
       current = next
     }
-    if (w.evolved && pts.length > 1) {
+    if ((w.evolved || w.level >= 6) && pts.length > 1) {
       const last = pts[pts.length - 1]
-      this.near(last.x, last.y, 54, (e) => this.damageEnemy(e, 18 * this.weaponPower(w), 60, e.x - last.x, e.y - last.y))
-      this.burst(last.x, last.y, 16, '#d8b4fe', 90)
+      const blast = w.evolved ? 64 : 42
+      this.near(last.x, last.y, blast, (e) => this.damageEnemy(e, 18 * this.weaponPower(w), 60, e.x - last.x, e.y - last.y))
+      this.burst(last.x, last.y, w.evolved ? 20 : 12, '#d8b4fe', 90)
     }
     this.bolts.push({ pts, life: 0.14 })
     w.cd = (w.evolved ? 0.48 : Math.max(0.42, 0.82 - w.level * 0.04)) * this.cdMul
@@ -1022,11 +1152,13 @@ export class Game {
       const ang = this.runTime * (w.evolved ? 2.6 : 2.1) + (i * TAU) / count
       const x = this.px + Math.cos(ang) * radius
       const y = this.py + Math.sin(ang) * radius
+      this.smashProps(x, y, 16, 1)
       this.near(x, y, 16, (e) => {
         if (e.burnCd > 0) return
         e.burnCd = 0.18
         this.damageEnemy(e, dmg, 10, e.x - x, e.y - y)
-        this.burst(e.x, e.y, w.evolved ? 3 : 1, w.evolved ? '#ffd27a' : '#ffb347', w.evolved ? 28 : 16)
+        this.burst(e.x, e.y, w.evolved || w.level >= 5 ? 4 : 1, w.evolved ? '#ffd27a' : '#ffb347', w.evolved ? 32 : 18)
+        if (w.evolved && this.fields.length < 18) this.fields.push({ x, y, r: 22, life: 0.45, dmg: 4 * this.weaponPower(w), tick: 0 })
       })
     }
   }
@@ -1077,11 +1209,13 @@ export class Game {
         s.alive = false
         continue
       }
+      this.smashProps(s.x, s.y, s.r + 8, 1)
       this.near(s.x, s.y, s.r, (e) => {
         if (!s.alive || s.hit.includes(e.id)) return
         s.hit.push(e.id)
         const crit = Math.random() < this.crit + (s.gold ? 0.15 : 0)
         this.damageEnemy(e, s.dmg * (crit ? 2 : 1), s.knock, s.vx, s.vy, crit)
+        this.smashProps(s.x, s.y, s.r + 10, 1)
         if (s.splash > 0) {
           this.near(e.x, e.y, s.splash, (o) => {
             if (o.id !== e.id) this.damageEnemy(o, s.dmg * 0.45, 20, o.x - e.x, o.y - e.y)
@@ -1104,6 +1238,7 @@ export class Game {
         if (Math.hypot(e.x - this.px, e.y - this.py) < n.r - 10) return
         n.hit.add(e.id)
         this.damageEnemy(e, n.dmg, 70, e.x - this.px, e.y - this.py)
+        this.smashProps(this.px, this.py, n.r, 1)
       })
       if (n.r >= n.max) this.novas.splice(i, 1)
     }
@@ -1127,9 +1262,11 @@ export class Game {
     e.hp -= dmg
     e.flash = 0.08
     const len = Math.hypot(kx, ky) || 1
-    e.x += (kx / len) * knock * 0.08
-    e.y += (ky / len) * knock * 0.08
-    this.floater(e.x, e.y - e.r, crit ? `${Math.round(dmg)}!` : String(Math.round(dmg)), crit ? '#fff1c2' : '#f4ead2', crit ? 18 : 12)
+    e.x += (kx / len) * knock * 0.14
+    e.y += (ky / len) * knock * 0.14
+    if (crit || e.boss || e.elite || Math.random() < 0.34) {
+      this.floater(e.x, e.y - e.r, crit ? `${Math.round(dmg)}!` : String(Math.round(dmg)), crit ? '#fff1c2' : '#f4ead2', crit ? 18 : 12)
+    }
     if (crit) this.audio.crit()
     else this.audio.hit()
     if (crit) this.burst(e.x, e.y, 5, '#fff1c2', 50)
@@ -1143,8 +1280,10 @@ export class Game {
     this.comboT = 1.5
     if (this.combo >= 8) this.ui.combo(`${this.combo} CHAIN`)
     this.audio.kill()
-    this.burst(e.x, e.y, e.boss ? 32 : e.elite ? 16 : 12, '#ffffff', e.boss ? 90 : 60)
-    this.burst(e.x, e.y, e.boss ? 28 : 10, e.boss ? '#e8b84a' : '#7dcea0', e.boss ? 120 : 50)
+    this.ult = Math.min(100, this.ult + (e.boss ? 22 : e.elite ? 10 : 3))
+    this.burst(e.x, e.y, e.boss ? 40 : e.elite ? 20 : 14, '#ffffff', e.boss ? 110 : 70)
+    this.burst(e.x, e.y, e.boss ? 32 : 12, e.boss ? '#e8b84a' : '#c45a3a', e.boss ? 140 : 60)
+    this.burst(e.x, e.y, e.boss ? 18 : 8, '#7dcea0', 50)
     const xp = e.boss ? 18 : e.kind === 'brute' ? 4 : e.kind === 'moth' ? 1 : 2
     this.drop(e.x, e.y, 'xp', xp)
     const goldBase = e.boss ? 28 : e.kind === 'brute' ? 4 : e.kind === 'moth' ? 1 : 2
@@ -1210,7 +1349,7 @@ export class Game {
         this.xpNext = xpForLevel(this.level)
         this.levelQueue++
       }
-      if (this.levelQueue > 0 && this.screen === 'run') this.openDraft()
+      if (this.levelQueue > 0 && this.screen === 'run' && this.evoHold <= 0) this.openDraft()
     } else if (p.kind === 'gold') {
       this.runGold += p.value
       this.audio.gold()
@@ -1218,7 +1357,14 @@ export class Game {
       this.runGold += Math.round((p.value > 1 ? 36 : 18) * this.goldMul)
       this.hp = Math.min(this.maxHp, this.hp + 22)
       this.audio.gold()
-      this.ui.banner(p.value > 1 ? 'BOSS CHEST BURST' : 'ELITE CHEST')
+      this.ui.banner(p.value > 1 ? 'TREASURE BURST!' : 'ELITE CHEST')
+      this.burst(this.px, this.py, 28, '#ffe7a3', 120)
+      this.shake = 0.45
+      this.hitstop = 0.06
+      this.audio.chest()
+      for (let i = 0; i < (p.value > 1 ? 8 : 5); i++) {
+        this.drop(this.px + (Math.random() - 0.5) * 50, this.py + (Math.random() - 0.5) * 50, i % 2 ? 'gold' : 'xp', 2)
+      }
       this.levelQueue += p.value > 1 ? 3 : 2
       if (this.screen === 'run') this.openDraft()
     }
@@ -1301,9 +1447,13 @@ export class Game {
     const card = this.draft[index]
     if (!card) return
     this.applyCard(card)
-    this.tryEvolve()
+    const evolved = this.tryEvolve()
     this.audio.ui()
-    if (this.levelQueue > 0) this.openDraft()
+    if (evolved) {
+      this.evoHold = 1.25
+      this.screen = 'run'
+      this.ui.show('run')
+    } else if (this.levelQueue > 0) this.openDraft()
     else {
       this.screen = 'run'
       this.ui.show('run')
@@ -1334,16 +1484,163 @@ export class Game {
     }
   }
 
-  private tryEvolve(): void {
+  private tickSpecialAttack(e: Enemy, dist: number, sx: number, sy: number): void {
+    const special = e.boss || e.elite
+    if (!special) return
+    if (e.telegraph > 0 && e.telegraph <= 0.04) {
+      if (e.telegraphKind === 'lane') {
+        e.dashing = 0.28
+        if (this.laneHitsPlayer(e, 38)) this.hurtPlayer(e.dmg)
+      } else if (e.telegraphKind === 'ring' || e.telegraphKind === 'slam') {
+        const radius = e.telegraphKind === 'slam' ? 96 : 64
+        const hit = e.telegraphKind === 'slam'
+          ? Math.hypot(this.px - e.telegraphX, this.py - e.telegraphY) < radius
+          : dist < radius
+        if (hit) this.hurtPlayer(e.dmg * 0.85)
+        this.burst(e.x, e.y, 16, e.kind === 'widow' ? '#c084fc' : '#ff8a4a', 80)
+        this.shake = Math.max(this.shake, 0.28)
+      } else if (e.telegraphKind === 'volley') {
+        for (let i = -2; i <= 2; i++) {
+          const ang = e.telegraphAng + i * 0.18
+          this.spawnHazard(e.x, e.y, Math.cos(ang) * 180, Math.sin(ang) * 180, e.dmg * 0.7)
+        }
+      }
+      e.attackCd = e.boss ? 2.4 : 3.4
+      if (e.kind === 'widow') this.spawnEnemy('moth', true)
+    }
+    if (e.attackCd > 0 || e.telegraph > 0) return
+    e.telegraphAng = Math.atan2(this.py - e.y, this.px - e.x)
+    e.telegraphX = this.px
+    e.telegraphY = this.py
+    if (e.kind === 'maw' || (e.elite && e.kind === 'gator')) e.telegraphKind = 'lane'
+    else if (e.kind === 'widow' || (e.elite && e.kind === 'wraith')) e.telegraphKind = Math.random() < 0.5 ? 'volley' : 'ring'
+    else if (e.kind === 'colossus' || e.kind === 'brute') e.telegraphKind = 'slam'
+    else e.telegraphKind = 'ring'
+    e.telegraph = e.boss ? 1.12 : 0.92
+    void sx
+    void sy
+  }
+
+  private laneHitsPlayer(e: Enemy, width: number): boolean {
+    const dx = this.px - e.x
+    const dy = this.py - e.y
+    const along = dx * Math.cos(e.telegraphAng) + dy * Math.sin(e.telegraphAng)
+    const side = Math.abs(-dx * Math.sin(e.telegraphAng) + dy * Math.cos(e.telegraphAng))
+    return along > 0 && along < 268 && side < width
+  }
+
+  private spawnHazard(x: number, y: number, vx: number, vy: number, dmg: number): void {
+    const h = this.hazards.find((q) => !q.alive) ?? { alive: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, r: 6, dmg: 0 }
+    h.alive = true
+    h.x = x
+    h.y = y
+    h.vx = vx
+    h.vy = vy
+    h.life = 1.6
+    h.r = 6
+    h.dmg = dmg
+    if (!this.hazards.includes(h)) this.hazards.push(h)
+  }
+
+  private updateHazards(dt: number): void {
+    for (const h of this.hazards) {
+      if (!h.alive) continue
+      h.x += h.vx * dt
+      h.y += h.vy * dt
+      h.life -= dt
+      if (h.life <= 0) {
+        h.alive = false
+        continue
+      }
+      if (Math.hypot(h.x - this.px, h.y - this.py) < h.r + 12) {
+        this.hurtPlayer(h.dmg)
+        h.alive = false
+      }
+    }
+  }
+
+  private spawnProp(kind: Prop['kind'], near: boolean): void {
+    const ang = Math.random() * TAU
+    const dist = near ? 70 + Math.random() * 160 : 180 + Math.random() * 220
+    const p = this.props.find((q) => !q.alive) ?? { alive: false, kind: 'crate', x: 0, y: 0, hp: 1, r: 16 }
+    p.alive = true
+    p.kind = kind
+    p.x = this.px + Math.cos(ang) * dist
+    p.y = this.py + Math.sin(ang) * dist
+    p.hp = kind === 'oil' ? 1 : 2
+    p.r = kind === 'oil' ? 14 : 18
+    if (!this.props.includes(p)) this.props.push(p)
+  }
+
+  private tickProps(dt: number): void {
+    this.propAcc += dt
+    const live = this.props.filter((p) => p.alive).length
+    if (this.propAcc > 2.4 && live < 10) {
+      this.propAcc = 0
+      this.spawnProp(Math.random() < 0.35 ? 'oil' : 'crate', false)
+    }
+    this.smashProps(this.px, this.py, 18, 2)
+  }
+
+  private smashProps(x: number, y: number, r: number, dmg: number): void {
+    for (const p of this.props) {
+      if (!p.alive) continue
+      if (Math.hypot(p.x - x, p.y - y) > r + p.r) continue
+      p.hp -= dmg
+      if (p.hp > 0) {
+        this.burst(p.x, p.y, 4, '#c4924a', 30)
+        continue
+      }
+      p.alive = false
+      this.audio.smash()
+      if (p.kind === 'oil') {
+        this.burst(p.x, p.y, 22, '#ffb347', 110)
+        this.near(p.x, p.y, 78, (e) => this.damageEnemy(e, 28 * this.dmgMul, 80, e.x - p.x, e.y - p.y))
+        this.shake = Math.max(this.shake, 0.3)
+        this.floater(p.x, p.y - 16, 'FIRE BOMB', '#ffb347', 14)
+        if (this.ultWave <= 0) this.ui.banner('FIRE BOMB')
+      } else {
+        const roll = Math.random()
+        if (roll < 0.28) {
+          this.hp = Math.min(this.maxHp, this.hp + 28)
+          this.floater(p.x, p.y - 16, 'GUMBO', '#9be7c4', 14)
+          if (this.ultWave <= 0) this.ui.banner('HEALING GUMBO')
+        } else if (roll < 0.55) {
+          this.runGold += Math.round(22 * this.goldMul)
+          this.floater(p.x, p.y - 16, 'JACKPOT', '#ffe7a3', 14)
+          this.audio.gold()
+          if (this.ultWave <= 0) this.ui.banner('GOLD JACKPOT')
+        } else if (roll < 0.8) {
+          this.vacuum = 2.6
+          this.floater(p.x, p.y - 16, 'MAGNET', '#d8b4fe', 14)
+          if (this.ultWave <= 0) this.ui.banner('XP MAGNET VORTEX')
+        } else {
+          this.near(p.x, p.y, 160, (e) => this.damageEnemy(e, 36 * this.dmgMul, 100, e.x - p.x, e.y - p.y))
+          this.burst(p.x, p.y, 26, '#ff8a4a', 130)
+          this.floater(p.x, p.y - 16, 'FIRE BOMB', '#ffb347', 14)
+          if (this.ultWave <= 0) this.ui.banner('FIRE BOMB')
+          this.shake = 0.4
+        }
+        this.burst(p.x, p.y, 12, '#c4924a', 70)
+      }
+    }
+  }
+
+  private tryEvolve(): boolean {
+    let evolved = false
     for (const w of this.weapons) {
       if (w.evolved || w.level < WEAPON_MAX) continue
       const relic = WEAPONS[w.id].relic
       if (this.relics[relic] <= 0) continue
       w.evolved = true
-      this.ui.banner(WEAPONS[w.id].evolveName.toUpperCase())
+      evolved = true
+      this.ui.banner(`EVOLUTION UNLOCKED! ${WEAPONS[w.id].evolveName.toUpperCase()}`)
       this.audio.evolve()
-      this.shake = 0.4
+      this.shake = 0.55
+      this.burst(this.px, this.py, 30, '#f3e8ff', 120)
+      this.slowMo = 0.28
     }
+    return evolved
   }
 
   private contactDamage(): void {
@@ -1468,15 +1765,18 @@ export class Game {
     this.drawWorld()
     if (this.screen !== 'title' && this.screen !== 'camp' && this.screen !== 'results') {
       this.drawFields()
+      this.drawProps()
       this.drawPickups()
-      this.drawTelegraphs()
+      this.drawHazards()
       this.drawEnemies()
+      this.drawTelegraphs()
       this.drawDashTrails()
       this.drawPlayer()
       this.drawMuzzle()
       this.drawWeapons()
       this.drawShots()
       this.drawNovas()
+      this.drawUlt()
       this.drawBolts()
       if (this.boatLive) this.drawBoat()
     } else {
@@ -1488,6 +1788,7 @@ export class Game {
     this.drawFloaters()
     ctx.restore()
     this.drawLight()
+    if (this.screen === 'run') this.drawBossArrow()
     if (this.boatLive && this.screen === 'run') this.drawExtractArrow()
   }
 
@@ -1502,186 +1803,201 @@ export class Game {
   private drawWorld(): void {
     const ctx = this.ctx
     const moon = this.bloodMoon > 0
-    const g = ctx.createLinearGradient(0, 0, 0, this.h)
-    g.addColorStop(0, moon ? '#2c1218' : '#0b2822')
-    g.addColorStop(0.48, moon ? '#3a1822' : '#134036')
-    g.addColorStop(1, moon ? '#241016' : '#0d322c')
-    ctx.fillStyle = g
-    ctx.fillRect(0, 0, this.w, this.h)
-
-    const mx = this.w * 0.84
-    const my = 58
-    const moonGlow = ctx.createRadialGradient(mx, my, 2, mx, my, 86)
-    moonGlow.addColorStop(0, moon ? 'rgba(255, 92, 70, 0.5)' : 'rgba(226, 236, 214, 0.42)')
-    moonGlow.addColorStop(1, 'rgba(0,0,0,0)')
-    ctx.fillStyle = moonGlow
-    ctx.beginPath()
-    ctx.arc(mx, my, 86, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = moon ? '#ff8d74' : '#e7f0e2'
-    ctx.beginPath()
-    ctx.arc(mx, my, 15, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = moon ? 'rgba(80, 16, 22, 0.35)' : 'rgba(12, 36, 30, 0.28)'
-    ctx.beginPath()
-    ctx.arc(mx + 6, my - 3, 12, 0, TAU)
-    ctx.fill()
-
-    const t = this.attract + this.runTime
-    ctx.lineWidth = 1.4
-    for (let i = 0; i < 14; i++) {
-      const y = ((t * 16 + i * 52) % (this.h + 60)) - 24
-      ctx.strokeStyle = moon ? 'rgba(255, 140, 120, 0.1)' : 'rgba(168, 226, 204, 0.12)'
-      ctx.beginPath()
-      ctx.moveTo(0, y)
-      for (let x = 0; x <= this.w; x += 16) {
-        ctx.lineTo(x, y + Math.sin(x * 0.028 + t * 1.5 + i) * 6)
-      }
-      ctx.stroke()
-    }
-    ctx.strokeStyle = moon ? 'rgba(255, 170, 120, 0.08)' : 'rgba(230, 236, 210, 0.1)'
-    ctx.lineWidth = 2
-    for (let i = 0; i < 4; i++) {
-      const y = 80 + i * 90 + Math.sin(t * 0.4 + i) * 8
-      ctx.beginPath()
-      ctx.moveTo(0, y)
-      for (let x = 0; x <= this.w; x += 22) {
-        ctx.lineTo(x, y + Math.sin(x * 0.02 + t + i) * 3)
-      }
-      ctx.stroke()
-    }
-
-    const tile = 118
+    const water = moon ? this.art.waterMoon : this.art.water
+    const tile = 512
     const x0 = Math.floor((this.camX - this.w / 2) / tile) - 1
     const y0 = Math.floor((this.camY - this.h / 2) / tile) - 1
     const x1 = x0 + Math.ceil(this.w / tile) + 3
     const y1 = y0 + Math.ceil(this.h / tile) + 3
+    const t = this.attract + this.runTime
+    ctx.fillStyle = moon ? '#2a1218' : '#08241f'
+    ctx.fillRect(0, 0, this.w, this.h)
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
-        const h = hash2(tx, ty)
-        const h2 = hash2(tx + 19, ty - 7)
         const px = this.sx(tx * tile)
         const py = this.sy(ty * tile)
-        const shimmer = 0.5 + Math.sin(t * 1.3 + tx * 0.7 + ty) * 0.5
-        ctx.fillStyle = moon
-          ? `rgba(${70 + h * 30}, ${28 + h * 16}, ${32 + h * 12}, ${0.1 + shimmer * 0.06})`
-          : `rgba(${22 + h * 20}, ${78 + h * 28}, ${64 + h * 18}, ${0.12 + shimmer * 0.08})`
-        ctx.beginPath()
-        ctx.ellipse(px + 48 + h * 18, py + 46, 50 + h * 14, 26 + h * 8, h, 0, TAU)
-        ctx.fill()
-
-        if (h2 > 0.72) {
-          ctx.fillStyle = moon ? '#3a2420' : '#1a3a2c'
-          ctx.beginPath()
-          ctx.ellipse(px + 28, py + 78, 7, 16, 0.2, 0, TAU)
-          ctx.fill()
-          ctx.fillStyle = moon ? '#4a3028' : '#244838'
-          ctx.beginPath()
-          ctx.ellipse(px + 40, py + 84, 5, 12, -0.15, 0, TAU)
-          ctx.fill()
-        }
-
-        if (h > 0.52) {
-          ctx.fillStyle = 'rgba(0,0,0,0.22)'
-          ctx.beginPath()
-          ctx.ellipse(px + 46, py + 78, 30, 10, 0, 0, TAU)
-          ctx.fill()
-          ctx.fillStyle = moon ? '#2a2218' : '#1a4030'
-          ctx.beginPath()
-          ctx.ellipse(px + 42 + h * 16, py + 62, 28, 15, h, 0, TAU)
-          ctx.fill()
-          ctx.fillStyle = moon ? '#4a3a28' : '#2f7a52'
-          ctx.beginPath()
-          ctx.ellipse(px + 48 + h * 16, py + 56, 12, 7, 0, 0, TAU)
-          ctx.fill()
-          ctx.fillStyle = 'rgba(120, 168, 78, 0.7)'
-          ctx.beginPath()
-          ctx.ellipse(px + 34 + h * 16, py + 52, 8, 4.5, 0.4, 0, TAU)
-          ctx.fill()
-          ctx.fillStyle = '#d8c46a'
-          ctx.beginPath()
-          ctx.arc(px + 52 + h * 10, py + 54, 2.2, 0, TAU)
-          ctx.fill()
-          ctx.strokeStyle = moon ? 'rgba(90, 70, 40, 0.7)' : 'rgba(70, 120, 70, 0.7)'
-          ctx.lineWidth = 1.4
-          for (let r = 0; r < 3; r++) {
-            ctx.beginPath()
-            ctx.moveTo(px + 24 + r * 8, py + 68)
-            ctx.quadraticCurveTo(px + 22 + r * 8, py + 52, px + 26 + r * 8, py + 44)
-            ctx.stroke()
-          }
-        }
-
-        if (h > 0.3 && h < 0.42) {
-          ctx.fillStyle = 'rgba(0,0,0,0.25)'
-          ctx.fillRect(px + 14, py + 74, 86, 8)
-          for (let p = 0; p < 6; p++) {
-            ctx.fillStyle = p % 2 ? '#6a4a2c' : '#4a321e'
-            ctx.fillRect(px + 12 + p * 14, py + 58, 13, 12)
-            ctx.fillStyle = 'rgba(255, 220, 160, 0.12)'
-            ctx.fillRect(px + 13 + p * 14, py + 59, 11, 2)
-          }
-          ctx.fillStyle = '#2a1c12'
-          ctx.fillRect(px + 16, py + 68, 4, 16)
-          ctx.fillRect(px + 86, py + 68, 4, 16)
-          ctx.strokeStyle = '#3a2818'
-          ctx.lineWidth = 2
-          ctx.beginPath()
-          ctx.moveTo(px + 18, py + 56)
-          ctx.lineTo(px + 88, py + 56)
-          ctx.stroke()
-        }
-
-        if (h < 0.16) {
-          ctx.fillStyle = 'rgba(0,0,0,0.28)'
-          ctx.beginPath()
-          ctx.ellipse(px + 64, py + 98, 22, 8, 0, 0, TAU)
-          ctx.fill()
-          ctx.fillStyle = moon ? '#241814' : '#102018'
-          ctx.fillRect(px + 56, py + 22, 14, 76)
-          ctx.fillStyle = moon ? '#3a2420' : '#1a3024'
-          ctx.beginPath()
-          ctx.moveTo(px + 63, py + 4)
-          ctx.quadraticCurveTo(px + 8, py + 38, px + 22, py + 78)
-          ctx.quadraticCurveTo(px + 63, py + 40, px + 108, py + 74)
-          ctx.quadraticCurveTo(px + 102, py + 24, px + 63, py + 4)
-          ctx.fill()
-          ctx.strokeStyle = moon ? 'rgba(120, 80, 60, 0.55)' : 'rgba(86, 140, 92, 0.62)'
-          ctx.lineWidth = 2
-          for (let m = 0; m < 3; m++) {
-            ctx.beginPath()
-            ctx.moveTo(px + 58 + m * 6, py + 28)
-            ctx.quadraticCurveTo(px + 40 + m * 10, py + 58, px + 46 + m * 8, py + 96 + Math.sin(t + m) * 3)
-            ctx.stroke()
-          }
-        }
-
-        if (h > 0.86) {
-          const glow = ctx.createRadialGradient(px + 64, py + 34, 2, px + 64, py + 34, 78)
-          glow.addColorStop(0, moon ? 'rgba(255, 110, 80, 0.46)' : 'rgba(255, 210, 120, 0.55)')
-          glow.addColorStop(1, 'rgba(255, 196, 90, 0)')
-          ctx.fillStyle = glow
-          ctx.beginPath()
-          ctx.arc(px + 64, py + 34, 78, 0, TAU)
-          ctx.fill()
-          const reflect = ctx.createRadialGradient(px + 64, py + 82, 2, px + 64, py + 82, 32)
-          reflect.addColorStop(0, moon ? 'rgba(255, 120, 90, 0.28)' : 'rgba(255, 214, 130, 0.3)')
-          reflect.addColorStop(1, 'rgba(255, 210, 120, 0)')
-          ctx.fillStyle = reflect
-          ctx.beginPath()
-          ctx.ellipse(px + 64, py + 82, 26, 9, 0, 0, TAU)
-          ctx.fill()
-          ctx.fillStyle = '#5a3a1c'
-          ctx.fillRect(px + 60, py + 40, 7, 28)
-          ctx.fillStyle = '#e8b84a'
-          ctx.fillRect(px + 54, py + 28, 18, 14)
-          ctx.fillStyle = '#fff6d0'
-          ctx.beginPath()
-          ctx.arc(px + 63, py + 34, 5, 0, TAU)
-          ctx.fill()
-        }
+        ctx.drawImage(water, px - 0.5, py - 0.5, tile + 1, tile + 1)
       }
     }
+    ctx.globalAlpha = 0.38
+    const driftX = Math.sin(t * 0.18) * 18
+    const driftY = Math.cos(t * 0.14) * 14
+    for (let ty = y0 - 1; ty <= y1; ty++) {
+      for (let tx = x0 - 1; tx <= x1; tx++) {
+        ctx.drawImage(this.art.waterDeep, this.sx(tx * tile + 173 + driftX) - 0.5, this.sy(ty * tile + 91 + driftY) - 0.5, tile + 1, tile + 1)
+      }
+    }
+    ctx.globalAlpha = 1
+    const pool = 340
+    const p0x = Math.floor((this.camX - this.w / 2) / pool) - 1
+    const p0y = Math.floor((this.camY - this.h / 2) / pool) - 1
+    const p1x = p0x + Math.ceil(this.w / pool) + 3
+    const p1y = p0y + Math.ceil(this.h / pool) + 3
+    for (let pyi = p0y; pyi <= p1y; pyi++) {
+      for (let pxi = p0x; pxi <= p1x; pxi++) {
+        const h = hash2(pxi, pyi)
+        if (h < 0.42) continue
+        const px = this.sx(pxi * pool + (hash2(pxi + 3, pyi) - 0.5) * 80)
+        const py = this.sy(pyi * pool + (hash2(pxi, pyi + 5) - 0.5) * 60)
+        ctx.fillStyle = moon ? 'rgba(80, 16, 22, 0.16)' : 'rgba(4, 22, 20, 0.18)'
+        ctx.beginPath()
+        ctx.ellipse(px, py, 90 + h * 50, 36 + h * 18, h, 0, TAU)
+        ctx.fill()
+      }
+    }
+
+    const mx = this.w * 0.84
+    const my = 58
+    const moonGlow = ctx.createRadialGradient(mx, my, 2, mx, my, 110)
+    moonGlow.addColorStop(0, moon ? 'rgba(255, 92, 70, 0.55)' : 'rgba(226, 236, 214, 0.46)')
+    moonGlow.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = moonGlow
+    ctx.beginPath()
+    ctx.arc(mx, my, 110, 0, TAU)
+    ctx.fill()
+    ctx.fillStyle = moon ? '#ff8d74' : '#e7f0e2'
+    ctx.beginPath()
+    ctx.arc(mx, my, 16, 0, TAU)
+    ctx.fill()
+    ctx.fillStyle = moon ? 'rgba(255, 140, 110, 0.18)' : 'rgba(230, 236, 210, 0.16)'
+    ctx.beginPath()
+    ctx.ellipse(mx, my + 90, 18, 54, 0, 0, TAU)
+    ctx.fill()
+
+    ctx.strokeStyle = moon ? 'rgba(255, 170, 120, 0.05)' : 'rgba(230, 236, 210, 0.055)'
+    ctx.lineWidth = 1.2
+    for (let i = 0; i < 5; i++) {
+      const y = ((this.camY * 0.12 + i * 148 + Math.sin(t * 0.35 + i) * 18) % (this.h + 90)) - 24
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      for (let x = 0; x <= this.w; x += 36) ctx.lineTo(x, y + Math.sin(x * 0.016 + t * 0.8 + i) * 3.2)
+      ctx.stroke()
+    }
+
+    const cell = 196
+    const c0x = Math.floor((this.camX - this.w / 2) / cell) - 1
+    const c0y = Math.floor((this.camY - this.h / 2) / cell) - 1
+    const c1x = c0x + Math.ceil(this.w / cell) + 3
+    const c1y = c0y + Math.ceil(this.h / cell) + 3
+    for (let cy = c0y; cy <= c1y; cy++) {
+      for (let cx = c0x; cx <= c1x; cx++) {
+        const h = hash2(cx, cy)
+        const h2 = hash2(cx + 19, cy - 7)
+        const h3 = hash2(cx - 11, cy + 5)
+        const ox = (h2 - 0.5) * 70
+        const oy = (h3 - 0.5) * 54
+        const px = this.sx(cx * cell + ox)
+        const py = this.sy(cy * cell + oy)
+        if (h > 0.46) {
+          ctx.save()
+          ctx.translate(px, py)
+          ctx.rotate((h3 - 0.5) * 0.5)
+          ctx.drawImage(this.art.mud, -84, -54)
+          ctx.restore()
+        }
+        if (h2 > 0.58 && h2 < 0.8) {
+          ctx.drawImage(h3 > 0.5 ? this.art.lilyB : this.art.lily, px + 18, py + 8)
+          if (h3 > 0.55) ctx.drawImage(this.art.lily, px - 26, py + 26, 58, 42)
+        }
+        if (h > 0.22 && h < 0.36) {
+          ctx.save()
+          ctx.translate(px, py + 8)
+          ctx.rotate((h - 0.29) * 1.4)
+          ctx.drawImage(this.art.plank, -92, -32)
+          ctx.restore()
+        }
+        if (h > 0.36 && h < 0.46) {
+          const sway = Math.sin(t * 1.4 + cx) * 3
+          ctx.drawImage(this.art.reed, px + sway - 20, py - 70, 48, 90)
+        }
+        if (h < 0.12) {
+          const sway = Math.sin(t * 1.15 + cx * 0.7) * 6
+          const tree = h2 > 0.5 ? this.art.cypressB : this.art.cypress
+          ctx.drawImage(tree, px + sway - 96, py - 214, 192, 256)
+          ctx.strokeStyle = 'rgba(176, 204, 138, 0.62)'
+          ctx.lineWidth = 1.7
+          for (let m = 0; m < 6; m++) {
+            const mx = px + sway - 32 + m * 13
+            ctx.beginPath()
+            ctx.moveTo(mx, py - 128)
+            ctx.quadraticCurveTo(mx + Math.sin(t * 1.6 + m) * 12, py - 74, mx + Math.sin(t * 1.2 + m) * 9, py - 26)
+            ctx.stroke()
+          }
+        }
+        if (h > 0.88) {
+          const glow = ctx.createRadialGradient(px, py - 20, 4, px, py - 20, 78)
+          glow.addColorStop(0, moon ? 'rgba(255, 120, 70, 0.32)' : 'rgba(255, 200, 90, 0.32)')
+          glow.addColorStop(1, 'rgba(255, 180, 60, 0)')
+          ctx.fillStyle = glow
+          ctx.beginPath()
+          ctx.arc(px, py - 20, 78, 0, TAU)
+          ctx.fill()
+          ctx.drawImage(this.art.shrine, px - 50, py - 108)
+        }
+        if (h > 0.8 && h < 0.88) ctx.drawImage(this.art.totem, px - 36, py - 96)
+      }
+    }
+
+    const rx = this.sx(this.px)
+    const ry = this.sy(this.py)
+    ctx.fillStyle = moon ? 'rgba(255, 140, 100, 0.1)' : 'rgba(255, 210, 120, 0.1)'
+    ctx.beginPath()
+    ctx.ellipse(rx, ry + 36, 46, 12, 0, 0, TAU)
+    ctx.fill()
+  }
+
+  private drawProps(): void {
+    const ctx = this.ctx
+    const pulse = 0.55 + Math.sin((this.attract + this.runTime) * 4) * 0.2
+    for (const p of this.props) {
+      if (!p.alive) continue
+      const img = p.kind === 'oil' ? this.art.oil : this.art.crate
+      const x = this.sx(p.x)
+      const y = this.sy(p.y)
+      const glow = ctx.createRadialGradient(x, y, 4, x, y, p.kind === 'oil' ? 42 : 36)
+      glow.addColorStop(0, p.kind === 'oil' ? `rgba(255, 140, 50, ${0.35 + pulse * 0.2})` : `rgba(255, 210, 110, ${0.28 + pulse * 0.18})`)
+      glow.addColorStop(1, 'rgba(255, 160, 50, 0)')
+      ctx.fillStyle = glow
+      ctx.beginPath()
+      ctx.arc(x, y, p.kind === 'oil' ? 42 : 36, 0, TAU)
+      ctx.fill()
+      ctx.drawImage(img, x - img.width / 2, y - img.height / 2)
+    }
+  }
+
+  private drawHazards(): void {
+    const ctx = this.ctx
+    for (const h of this.hazards) {
+      if (!h.alive) continue
+      const x = this.sx(h.x)
+      const y = this.sy(h.y)
+      const glow = ctx.createRadialGradient(x, y, 1, x, y, 12)
+      glow.addColorStop(0, 'rgba(255, 180, 220, 0.95)')
+      glow.addColorStop(1, 'rgba(192, 80, 180, 0)')
+      ctx.fillStyle = glow
+      ctx.beginPath()
+      ctx.arc(x, y, 12, 0, TAU)
+      ctx.fill()
+    }
+  }
+
+  private drawUlt(): void {
+    if (this.ultWave <= 0) return
+    const ctx = this.ctx
+    const t = 1 - this.ultWave / 0.55
+    const r = 40 + t * 230 * this.areaMul
+    ctx.strokeStyle = `rgba(255, 231, 163, ${0.95 - t * 0.7})`
+    ctx.lineWidth = 10
+    ctx.beginPath()
+    ctx.arc(this.sx(this.px), this.sy(this.py), r, 0, TAU)
+    ctx.stroke()
+    ctx.strokeStyle = `rgba(255, 250, 220, ${0.7 - t * 0.55})`
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(this.sx(this.px), this.sy(this.py), Math.max(8, r - 16), 0, TAU)
+    ctx.stroke()
+    ctx.fillStyle = `rgba(255, 210, 90, ${0.2 - t * 0.14})`
+    ctx.fill()
   }
 
   private drawAttractLantern(): void {
@@ -1699,86 +2015,56 @@ export class Game {
 
   private drawDashTrails(): void {
     const ctx = this.ctx
+    const frame = this.art.hunter[Math.floor(this.walk) % this.art.hunter.length]
     for (const trail of this.trails) {
-      ctx.globalAlpha = clamp(trail.life / 0.36, 0, 1) * 0.62
-      ctx.fillStyle = '#c8fff0'
-      ctx.beginPath()
-      ctx.ellipse(this.sx(trail.x), this.sy(trail.y), 14, 18, 0, 0, TAU)
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(186, 230, 214, 0.7)'
-      ctx.lineWidth = 2
-      ctx.stroke()
+      ctx.globalAlpha = clamp(trail.life / 0.42, 0, 1) * 0.62
+      ctx.save()
+      ctx.translate(this.sx(trail.x), this.sy(trail.y))
+      ctx.scale(this.facing * 1.16, 1.16)
+      ctx.filter = 'hue-rotate(165deg) brightness(1.7) saturate(0.55)'
+      ctx.drawImage(frame, -frame.width / 2, -frame.height / 2 - 38)
+      ctx.restore()
     }
     ctx.globalAlpha = 1
+    ctx.filter = 'none'
   }
 
   private drawPlayer(): void {
     const ctx = this.ctx
     const x = this.sx(this.px)
     const y = this.sy(this.py)
-    const bob = Math.sin(this.walk) * 2.6
-    const squash = 1 + Math.sin(this.walk * 2) * 0.06
-    const stride = Math.sin(this.walk) * 4
-    ctx.fillStyle = 'rgba(0,0,0,0.4)'
+    const bob = Math.sin(this.walk) * 2.4
+    const squash = 1 + Math.sin(this.walk * 2) * 0.05
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'
     ctx.beginPath()
-    ctx.ellipse(x, y + 22, 22, 8, 0, 0, TAU)
+    ctx.ellipse(x, y + 42, 38, 12, 0, 0, TAU)
     ctx.fill()
-    const glow = ctx.createRadialGradient(x, y, 6, x, y, 118)
-    glow.addColorStop(0, this.bloodMoon ? 'rgba(255, 120, 80, 0.4)' : 'rgba(255, 210, 120, 0.5)')
-    glow.addColorStop(0.45, this.bloodMoon ? 'rgba(180, 40, 40, 0.16)' : 'rgba(255, 176, 70, 0.16)')
+    const glow = ctx.createRadialGradient(x, y, 8, x, y, 198)
+    glow.addColorStop(0, this.bloodMoon ? 'rgba(255, 120, 80, 0.52)' : 'rgba(255, 210, 120, 0.64)')
+    glow.addColorStop(0.45, this.bloodMoon ? 'rgba(180, 40, 40, 0.22)' : 'rgba(255, 176, 70, 0.22)')
     glow.addColorStop(1, 'rgba(255, 196, 90, 0)')
     ctx.fillStyle = glow
     ctx.beginPath()
-    ctx.arc(x, y, 118, 0, TAU)
+    ctx.arc(x, y, 198, 0, TAU)
     ctx.fill()
+    const frame = this.art.hunter[Math.floor(this.walk) % this.art.hunter.length]
+    const flash = this.invuln > 0 && Math.floor(this.invuln * 18) % 2 === 0
     ctx.save()
     ctx.translate(x, y + bob)
-    ctx.scale(this.facing * 1.72, 1.72 * squash)
-    const flash = this.invuln > 0 && Math.floor(this.invuln * 18) % 2 === 0
-    ctx.fillStyle = flash ? '#f4efe2' : '#1a120c'
-    ctx.fillRect(-6.5, 9, 4.4, 7 + stride * 0.2)
-    ctx.fillRect(2.2, 9, 4.4, 7 - stride * 0.2)
-    ctx.fillStyle = flash ? '#fff8e8' : '#21483c'
-    ctx.beginPath()
-    ctx.ellipse(0, 4, 11, 12, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = flash ? '#fff8e8' : '#2f6d58'
-    ctx.beginPath()
-    ctx.ellipse(-1, 1, 8.5, 9, 0, 0, TAU)
-    ctx.fill()
-    ctx.strokeStyle = '#e8b84a'
-    ctx.lineWidth = 1.3
-    ctx.stroke()
-    ctx.fillStyle = flash ? '#f7f1df' : '#17362c'
-    ctx.beginPath()
-    ctx.moveTo(-10, -2)
-    ctx.quadraticCurveTo(-16, 8, -11, 14)
-    ctx.lineTo(-6, 12)
-    ctx.quadraticCurveTo(-9, 4, -7, -1)
-    ctx.fill()
-    ctx.fillStyle = '#c9a36a'
-    ctx.fillRect(-7, 6, 14, 2)
-    ctx.fillStyle = '#e7d3b0'
-    ctx.beginPath()
-    ctx.arc(0.4, -12, 6.2, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = '#2a1c12'
-    ctx.beginPath()
-    ctx.ellipse(0, -16.5, 10, 3.6, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = '#3d2a18'
-    ctx.fillRect(-5.5, -21, 11, 5)
-    ctx.fillStyle = '#1a120c'
-    ctx.fillRect(-2.8, -13.2, 1.6, 1.6)
-    ctx.fillRect(1.6, -13.2, 1.6, 1.6)
-    ctx.fillStyle = '#6b4420'
-    ctx.fillRect(8, 0, 2.6, 8)
-    ctx.fillStyle = '#e8b84a'
-    ctx.fillRect(6.6, -6, 8.4, 8)
-    ctx.fillStyle = '#fff6cc'
-    ctx.beginPath()
-    ctx.arc(10.8, -2.4, 3.2, 0, TAU)
-    ctx.fill()
+    ctx.scale(this.facing * 1.2, 1.2 * squash)
+    ctx.shadowColor = 'rgba(255, 220, 140, 0.55)'
+    ctx.shadowBlur = 14
+    if (flash) ctx.globalAlpha = 0.55
+    ctx.drawImage(frame, -frame.width / 2, -frame.height / 2 - 38)
+    ctx.restore()
+    const lx = x - this.facing * 46
+    const ly = y + 12 + Math.sin(this.walk * 1.4) * 2
+    ctx.drawImage(this.art.lantern, lx - 32, ly - 42)
+    ctx.save()
+    ctx.translate(x + this.facing * 14, y - 2)
+    ctx.rotate(this.aimAng)
+    ctx.scale(1.08, 1.08)
+    ctx.drawImage(this.art.gun, 8, -16)
     ctx.restore()
   }
 
@@ -1811,26 +2097,36 @@ export class Game {
     for (const e of list) {
       const x = this.sx(e.x)
       const y = this.sy(e.y)
-      if (x < -50 || y < -50 || x > this.w + 50 || y > this.h + 50) continue
+      if (x < -70 || y < -70 || x > this.w + 70 || y > this.h + 70) continue
       const ctx = this.ctx
-      ctx.save()
-      ctx.translate(x, y + Math.sin(e.phase * 8) * (e.kind === 'moth' ? 3 : 1.4))
-      const scale = e.boss ? 2.05 : e.elite ? 1.68 : 1.48
-      ctx.scale(e.face * scale, scale)
-      if (e.flash > 0) ctx.globalAlpha = 0.92
-      ctx.shadowColor = e.boss ? 'rgba(232,184,74,0.8)' : e.elite ? 'rgba(255, 196, 80, 0.6)' : 'rgba(120, 220, 170, 0.32)'
-      ctx.shadowBlur = e.boss ? 20 : 10
-      if (e.kind === 'gator' || e.kind === 'maw') this.drawGator(e)
-      else if (e.kind === 'wraith' || e.kind === 'widow') this.drawWraith(e)
-      else if (e.kind === 'moth') this.drawMoth(e)
-      else this.drawBrute(e)
-      if (e.flash > 0) {
-        ctx.globalCompositeOperation = 'source-atop'
-        ctx.fillStyle = 'rgba(255,255,255,0.72)'
+      const frames = this.art.enemies[e.kind]
+      const img = frames[Math.floor(e.phase * (e.kind === 'moth' ? 14 : 8)) % frames.length]
+      const bob = Math.sin(e.phase * 8) * (e.kind === 'moth' ? 5 : e.kind === 'wraith' || e.kind === 'widow' ? 3.2 : 1.6)
+      const tail = e.kind === 'gator' || e.kind === 'maw' ? Math.sin(e.phase * 6) * 0.06 : 0
+      const scale = e.boss ? 1.38 : e.elite ? 1.12 : 1
+      if (e.boss) {
+        const aura = ctx.createRadialGradient(x, y, 8, x, y, 92)
+        aura.addColorStop(0, 'rgba(255, 196, 90, 0.34)')
+        aura.addColorStop(0.55, 'rgba(255, 90, 50, 0.16)')
+        aura.addColorStop(1, 'rgba(255, 80, 40, 0)')
+        ctx.fillStyle = aura
         ctx.beginPath()
-        ctx.arc(0, 0, e.boss ? 28 : 18, 0, TAU)
+        ctx.arc(x, y, 92, 0, TAU)
         ctx.fill()
-        ctx.globalCompositeOperation = 'source-over'
+      }
+      ctx.save()
+      ctx.translate(x, y + bob)
+      ctx.rotate(tail)
+      ctx.scale(e.face * scale, scale)
+      ctx.shadowColor = e.boss ? 'rgba(255, 214, 120, 0.95)' : e.elite ? 'rgba(255, 196, 80, 0.7)' : 'rgba(4, 10, 8, 0.85)'
+      ctx.shadowBlur = e.boss ? 26 : e.elite ? 12 : 4
+      ctx.drawImage(img, -img.width / 2, -img.height / 2)
+      if (e.flash > 0) {
+        ctx.filter = 'brightness(3.2) saturate(0.15)'
+        ctx.globalAlpha = 0.92
+        ctx.drawImage(img, -img.width / 2, -img.height / 2)
+        ctx.filter = 'none'
+        ctx.globalAlpha = 1
       }
       ctx.restore()
       if (!e.boss && (e.elite || e.hp < e.maxHp)) {
@@ -1842,200 +2138,58 @@ export class Game {
     }
   }
 
-  private drawGator(e: Enemy): void {
-    const ctx = this.ctx
-    const jaw = 0.2 + Math.max(0, Math.sin(e.phase * 7)) * 0.7
-    const tail = Math.sin(e.phase * 6) * 0.55
-    const body = e.boss ? '#8a4a32' : '#2f6a48'
-    const belly = e.boss ? '#d7a15a' : '#7dba78'
-    ctx.fillStyle = 'rgba(0,0,0,0.3)'
-    ctx.beginPath()
-    ctx.ellipse(0, 9, 22, 6, 0, 0, TAU)
-    ctx.fill()
-    ctx.save()
-    ctx.rotate(tail * 0.18)
-    ctx.fillStyle = e.boss ? '#6a3828' : '#24553a'
-    ctx.beginPath()
-    ctx.moveTo(-14, 0)
-    ctx.quadraticCurveTo(-30, tail * 10, -40, 1)
-    ctx.quadraticCurveTo(-28, 7, -12, 5)
-    ctx.fill()
-    ctx.restore()
-    ctx.fillStyle = body
-    ctx.beginPath()
-    ctx.ellipse(-2, 1, 18, 8.5, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = belly
-    ctx.beginPath()
-    ctx.ellipse(-1, 3, 12, 4, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = e.boss ? '#c9842a' : '#3f7d55'
-    for (let i = 0; i < 5; i++) {
-      ctx.beginPath()
-      ctx.moveTo(-12 + i * 5.2, -5)
-      ctx.lineTo(-9.4 + i * 5.2, -11)
-      ctx.lineTo(-6.6 + i * 5.2, -5)
-      ctx.fill()
-    }
-    ctx.fillStyle = e.boss ? '#a85a38' : '#3a7550'
-    ctx.fillRect(-12, 6, 4, 5)
-    ctx.fillRect(4, 6, 4, 5)
-    ctx.fillStyle = e.boss ? '#e0b56a' : '#4f8a5c'
-    ctx.beginPath()
-    ctx.ellipse(14, -1, 11, 5.4, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = '#1a120c'
-    ctx.beginPath()
-    ctx.moveTo(16, 1)
-    ctx.lineTo(26, 1 + jaw * 7)
-    ctx.lineTo(14, 3.4)
-    ctx.fill()
-    ctx.fillStyle = '#f4ead2'
-    ctx.fillRect(18, 1.2, 1.5, 2.2)
-    ctx.fillRect(21, 1.6, 1.5, 2.2)
-    ctx.fillStyle = e.boss ? '#ff6a4a' : '#ffe08a'
-    ctx.beginPath()
-    ctx.arc(11, -3.4, 1.9, 0, TAU)
-    ctx.arc(15.4, -3.6, 1.9, 0, TAU)
-    ctx.fill()
-    if (e.boss) {
-      ctx.strokeStyle = 'rgba(255, 196, 90, 0.85)'
-      ctx.lineWidth = 1.8
-      ctx.beginPath()
-      ctx.arc(0, 0, 26, 0, TAU)
-      ctx.stroke()
-    }
-  }
-
-  private drawWraith(e: Enemy): void {
-    const ctx = this.ctx
-    const sway = Math.sin(e.phase * 3) * 3
-    const mist = e.boss ? 'rgba(192, 132, 252, 0.28)' : 'rgba(170, 230, 210, 0.24)'
-    ctx.fillStyle = mist
-    ctx.beginPath()
-    ctx.ellipse(-10 + sway, 2, 7, 14, 0.4, 0, TAU)
-    ctx.ellipse(8 - sway, 6, 6, 12, -0.3, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = e.boss ? 'rgba(216,180,254,0.95)' : 'rgba(214, 244, 232, 0.94)'
-    ctx.beginPath()
-    ctx.moveTo(0, -18)
-    ctx.quadraticCurveTo(12, -8, 10, 4)
-    ctx.quadraticCurveTo(8, 14 + sway, 2, 10)
-    ctx.quadraticCurveTo(-2, 16 - sway, -8, 8)
-    ctx.quadraticCurveTo(-13, -2, 0, -18)
-    ctx.fill()
-    ctx.fillStyle = e.boss ? '#f3e8ff' : '#f4fffb'
-    ctx.beginPath()
-    ctx.arc(0, -8, 6.2, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = '#102018'
-    ctx.beginPath()
-    ctx.arc(-2.3, -8.2, 1.6, 0, TAU)
-    ctx.arc(2.3, -8.2, 1.6, 0, TAU)
-    ctx.fill()
-    ctx.strokeStyle = e.boss ? 'rgba(216,180,254,0.7)' : 'rgba(186, 230, 214, 0.55)'
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.moveTo(-6, 6)
-    ctx.quadraticCurveTo(-14, 10 + sway, -18, 4)
-    ctx.moveTo(5, 7)
-    ctx.quadraticCurveTo(12, 12 - sway, 16, 6)
-    ctx.stroke()
-  }
-
-  private drawMoth(e: Enemy): void {
-    const ctx = this.ctx
-    const flap = Math.sin(e.phase * 18)
-    const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, 14)
-    glow.addColorStop(0, 'rgba(255, 220, 120, 0.55)')
-    glow.addColorStop(1, 'rgba(255, 180, 60, 0)')
-    ctx.fillStyle = glow
-    ctx.beginPath()
-    ctx.arc(0, 0, 14, 0, TAU)
-    ctx.fill()
-    const wing = Math.max(2.2, 5.5 + flap * 3.2)
-    ctx.fillStyle = 'rgba(255, 206, 110, 0.92)'
-    ctx.beginPath()
-    ctx.moveTo(-1, 0)
-    ctx.quadraticCurveTo(-8, -wing, -14, -1)
-    ctx.quadraticCurveTo(-8, wing * 0.45, -1, 1)
-    ctx.fill()
-    ctx.beginPath()
-    ctx.moveTo(1, 0)
-    ctx.quadraticCurveTo(8, -wing, 14, -1)
-    ctx.quadraticCurveTo(8, wing * 0.45, 1, 1)
-    ctx.fill()
-    ctx.fillStyle = 'rgba(255, 244, 200, 0.85)'
-    ctx.beginPath()
-    ctx.ellipse(-6, -1, 4, Math.max(1.2, 2.2 + flap), -0.3, 0, TAU)
-    ctx.ellipse(6, -1, 4, Math.max(1.2, 2.2 + flap), 0.3, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = '#fff8dc'
-    ctx.beginPath()
-    ctx.ellipse(0, 0, 2.4, 3.6, 0, 0, TAU)
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(90, 50, 20, 0.7)'
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    ctx.moveTo(-1, -3)
-    ctx.lineTo(-3, -7)
-    ctx.moveTo(1, -3)
-    ctx.lineTo(3, -7)
-    ctx.stroke()
-  }
-
-  private drawBrute(e: Enemy): void {
-    const ctx = this.ctx
-    const step = Math.sin(e.phase * 5) * 1.5
-    ctx.fillStyle = 'rgba(0,0,0,0.3)'
-    ctx.beginPath()
-    ctx.ellipse(0, 14, 16, 5, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = e.boss ? '#6a4030' : '#2c4036'
-    ctx.beginPath()
-    ctx.ellipse(0, 2 + step * 0.2, 15, 13, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = e.boss ? '#8a5a3a' : '#4a6554'
-    ctx.fillRect(-16, -4, 8, 12)
-    ctx.fillRect(8, -4, 8, 12)
-    ctx.fillStyle = e.boss ? '#c9842a' : '#6a7d68'
-    ctx.fillRect(-12, -1, 24, 5)
-    ctx.fillStyle = '#1a2820'
-    ctx.beginPath()
-    ctx.arc(0, -12, 8.4, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = '#4a3424'
-    ctx.fillRect(-8, -17, 16, 5)
-    ctx.fillStyle = '#2a1c12'
-    ctx.fillRect(-9, -12, 18, 3)
-    ctx.fillStyle = e.boss ? '#ffb347' : '#ff6a4a'
-    ctx.fillRect(-4, -13, 2.2, 2.2)
-    ctx.fillRect(2, -13, 2.2, 2.2)
-    ctx.fillStyle = '#d7c4a3'
-    ctx.fillRect(-3, -8, 6, 2)
-  }
-
   private drawTelegraphs(): void {
     const ctx = this.ctx
     for (const e of this.enemies) {
       if (!e.alive || e.telegraph <= 0) continue
-      const x = this.sx(e.kind === 'colossus' ? this.px : e.x)
-      const y = this.sy(e.kind === 'colossus' ? this.py : e.y)
-      const r = e.kind === 'colossus' ? 90 : e.kind === 'maw' ? 46 : 36
-      ctx.strokeStyle = `rgba(255, 90, 70, ${0.45 + e.telegraph})`
-      ctx.lineWidth = 3
-      ctx.beginPath()
-      ctx.arc(x, y, r, 0, TAU)
-      ctx.stroke()
-      ctx.strokeStyle = `rgba(255, 196, 90, ${0.25 + e.telegraph * 0.4})`
-      ctx.lineWidth = 1.4
-      ctx.beginPath()
-      ctx.arc(x, y, r * 0.72, 0, TAU)
-      ctx.stroke()
-      ctx.fillStyle = 'rgba(255, 70, 50, 0.12)'
-      ctx.beginPath()
-      ctx.arc(x, y, r, 0, TAU)
-      ctx.fill()
+      const pulse = 0.35 + e.telegraph
+      if (e.telegraphKind === 'lane') {
+        const x = this.sx(e.x)
+        const y = this.sy(e.y)
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.rotate(e.telegraphAng)
+        ctx.fillStyle = `rgba(255, 36, 28, ${0.46 + e.telegraph * 0.24})`
+        ctx.fillRect(0, -38, 268, 76)
+        ctx.strokeStyle = `rgba(255, 120, 80, ${Math.min(1, pulse + 0.45)})`
+        ctx.lineWidth = 5
+        ctx.strokeRect(0, -38, 268, 76)
+        ctx.fillStyle = `rgba(255, 230, 170, ${0.7 + e.telegraph * 0.22})`
+        for (let i = 0; i < 5; i++) {
+          const cx = 36 + i * 44
+          ctx.beginPath()
+          ctx.moveTo(cx + 18, 0)
+          ctx.lineTo(cx - 10, -14)
+          ctx.lineTo(cx - 10, 14)
+          ctx.closePath()
+          ctx.fill()
+        }
+        ctx.restore()
+      } else {
+        const slam = e.telegraphKind === 'slam'
+        const x = this.sx(slam ? e.telegraphX : e.x)
+        const y = this.sy(slam ? e.telegraphY : e.y)
+        const r = slam ? 96 : e.telegraphKind === 'volley' ? 42 : 64
+        const fill = 1.08 - e.telegraph * 0.42
+        ctx.fillStyle = `rgba(255, 36, 28, ${0.34 + e.telegraph * 0.18})`
+        ctx.beginPath()
+        ctx.arc(x, y, r, 0, TAU)
+        ctx.fill()
+        ctx.strokeStyle = `rgba(255, 110, 70, ${Math.min(1, pulse + 0.45)})`
+        ctx.lineWidth = 6
+        ctx.beginPath()
+        ctx.arc(x, y, r, 0, TAU)
+        ctx.stroke()
+        ctx.fillStyle = 'rgba(255, 70, 50, 0.28)'
+        ctx.beginPath()
+        ctx.arc(x, y, r * fill, 0, TAU)
+        ctx.fill()
+        ctx.strokeStyle = 'rgba(255, 210, 150, 0.7)'
+        ctx.lineWidth = 2.4
+        ctx.beginPath()
+        ctx.arc(x, y, r * 0.72, 0, TAU)
+        ctx.stroke()
+      }
     }
   }
 
@@ -2121,17 +2275,17 @@ export class Game {
         ctx.fill()
       } else {
         ctx.strokeStyle = s.gold ? '#ffe7a3' : '#f6e7b0'
-        ctx.lineWidth = s.gold ? 4 : 2.6
+        ctx.lineWidth = s.gold ? 5.2 : 3.2
         ctx.shadowColor = 'rgba(255, 210, 100, 0.9)'
-        ctx.shadowBlur = 12
+        ctx.shadowBlur = 14
         ctx.beginPath()
         ctx.moveTo(x, y)
-        ctx.lineTo(x - s.vx * 0.06, y - s.vy * 0.06)
+        ctx.lineTo(x - s.vx * (s.gold ? 0.1 : 0.07), y - s.vy * (s.gold ? 0.1 : 0.07))
         ctx.stroke()
         ctx.shadowBlur = 0
         ctx.fillStyle = '#fff6d0'
         ctx.beginPath()
-        ctx.arc(x, y, s.gold ? 3.2 : 2.2, 0, TAU)
+        ctx.arc(x, y, s.gold ? 3.6 : 2.6, 0, TAU)
         ctx.fill()
       }
     }
@@ -2252,19 +2406,14 @@ export class Game {
         ctx.fillStyle = '#fff1c2'
         ctx.fillRect(x - 1, y - 2, 2, 4)
       } else {
-        const chestGlow = ctx.createRadialGradient(x, y, 2, x, y, 22)
-        chestGlow.addColorStop(0, 'rgba(255, 210, 110, 0.45)')
+        const chestGlow = ctx.createRadialGradient(x, y, 2, x, y, 28)
+        chestGlow.addColorStop(0, 'rgba(255, 210, 110, 0.55)')
         chestGlow.addColorStop(1, 'rgba(255, 180, 60, 0)')
         ctx.fillStyle = chestGlow
         ctx.beginPath()
-        ctx.arc(x, y, 22, 0, TAU)
+        ctx.arc(x, y, 28, 0, TAU)
         ctx.fill()
-        ctx.fillStyle = '#8a5a22'
-        ctx.fillRect(x - 10, y - 7, 20, 14)
-        ctx.fillStyle = '#e8b84a'
-        ctx.fillRect(x - 10, y - 2, 20, 4)
-        ctx.fillStyle = '#fff1c2'
-        ctx.fillRect(x - 2, y - 3, 4, 6)
+        ctx.drawImage(this.art.chest, x - 28, y - 24)
       }
       ctx.shadowBlur = 0
     }
@@ -2300,23 +2449,31 @@ export class Game {
       ctx.arc(x + Math.cos(this.runTime * 2 + i) * 10, y - 48 - puff * 0.8, 12 + puff * 0.08, 0, TAU)
       ctx.fill()
     }
-    ctx.fillStyle = '#5a3a22'
-    ctx.beginPath()
-    ctx.ellipse(x, y, 30, 13, 0, 0, TAU)
-    ctx.fill()
-    ctx.fillStyle = '#3a2416'
-    ctx.fillRect(x - 16, y - 6, 32, 5)
-    ctx.fillStyle = '#c9842a'
-    ctx.fillRect(x - 3, y - 24, 6, 16)
-    ctx.fillStyle = '#fff3c4'
-    ctx.beginPath()
-    ctx.arc(x, y - 26, 5, 0, TAU)
-    ctx.fill()
+    ctx.drawImage(this.art.boat, x - 74, y - 48)
   }
 
   private drawExtractArrow(): void {
-    const dx = this.boatX - this.px
-    const dy = this.boatY - this.py
+    this.drawEdgeArrow(this.boatX, this.boatY, '#e8b84a')
+  }
+
+  private drawBossArrow(): void {
+    let boss: Enemy | null = null
+    for (const e of this.enemies) {
+      if (e.alive && e.boss) {
+        boss = e
+        break
+      }
+    }
+    if (!boss) return
+    const x = this.sx(boss.x)
+    const y = this.sy(boss.y)
+    if (x > 40 && y > 70 && x < this.w - 40 && y < this.h - 40) return
+    this.drawEdgeArrow(boss.x, boss.y, '#ff6a4a')
+  }
+
+  private drawEdgeArrow(tx: number, ty: number, color: string): void {
+    const dx = tx - this.px
+    const dy = ty - this.py
     const ang = Math.atan2(dy, dx)
     const margin = 36
     const cx = this.w / 2
@@ -2327,11 +2484,11 @@ export class Game {
     ctx.save()
     ctx.translate(ax, ay)
     ctx.rotate(ang)
-    ctx.fillStyle = 'rgba(8, 18, 14, 0.7)'
+    ctx.fillStyle = 'rgba(8, 18, 14, 0.72)'
     ctx.beginPath()
     ctx.arc(0, 0, 16, 0, TAU)
     ctx.fill()
-    ctx.fillStyle = '#e8b84a'
+    ctx.fillStyle = color
     ctx.beginPath()
     ctx.moveTo(12, 0)
     ctx.lineTo(-8, 7)
@@ -2373,8 +2530,10 @@ export class Game {
   private drawFireflies(): void {
     const ctx = this.ctx
     for (const f of this.fireflies) {
-      const x = ((f.x * this.w + Math.sin(this.attract * f.s + f.p) * 30) % this.w + this.w) % this.w
-      const y = ((f.y * this.h + Math.cos(this.attract * f.s * 0.8 + f.p) * 24) % this.h + this.h) % this.h
+      const wx = f.x * 1800 + Math.sin((this.attract + this.runTime) * f.s + f.p) * 36
+      const wy = f.y * 1400 + Math.cos((this.attract + this.runTime) * f.s * 0.8 + f.p) * 28
+      const x = ((this.sx(wx) % (this.w + 40)) + this.w + 40) % (this.w + 40) - 20
+      const y = ((this.sy(wy) % (this.h + 40)) + this.h + 40) % (this.h + 40) - 20
       const a = 0.4 + Math.sin(this.attract * 3 + f.p) * 0.32
       const glow = ctx.createRadialGradient(x, y, 0.4, x, y, 9)
       glow.addColorStop(0, `rgba(255, 236, 150, ${Math.max(0.12, a)})`)
@@ -2424,9 +2583,9 @@ export class Game {
       ctx.fillStyle = 'rgba(120, 12, 24, 0.16)'
       ctx.fillRect(0, 0, this.w, this.h)
     }
-    const g = ctx.createRadialGradient(x, y, 70, x, y, Math.max(this.w, this.h) * 0.78)
+    const g = ctx.createRadialGradient(x, y, 92, x, y, Math.max(this.w, this.h) * 0.74)
     g.addColorStop(0, 'rgba(0,0,0,0)')
-    g.addColorStop(1, this.bloodMoon > 0 ? 'rgba(48, 4, 12, 0.5)' : 'rgba(2, 10, 8, 0.34)')
+    g.addColorStop(1, this.bloodMoon > 0 ? 'rgba(48, 4, 12, 0.62)' : 'rgba(2, 10, 8, 0.52)')
     ctx.fillStyle = g
     ctx.fillRect(0, 0, this.w, this.h)
   }
