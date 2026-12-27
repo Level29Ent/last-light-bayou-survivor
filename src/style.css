@@ -635,3 +635,6 @@ h1, h2, h3 { font-family: var(--display); margin: 0; }
   #banner { top: 16%; font-size: clamp(16px, 5.4vw, 26px); letter-spacing: 0.08em; }
   #actions { bottom: max(16px, env(safe-area-inset-bottom)); }
 }
+
+/* More Level 29 Games cross-promo link, styled like the ghost buttons. */
+a.l29-more-games { display: inline-block; margin-top: 10px; text-decoration: none; text-align: center; }
